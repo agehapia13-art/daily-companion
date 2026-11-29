@@ -77,6 +77,7 @@ var state = {
   pendingOutbox: [],
   isFlushingOutbox: false,
   outboxLastError: '',
+  hiddenTransitionCount: 0,
   errorLogs: [],
   toastTimer: null
 };
@@ -217,6 +218,8 @@ function callServerApi(funcName) {
       return;
     }
     var bodyStr = JSON.stringify({ apiAction: funcName, args: args });
+    var startHiddenCount = state.hiddenTransitionCount || 0;
+    var startedHidden = typeof document !== 'undefined' && Boolean(document.hidden);
     var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     var timeoutId = controller ? setTimeout(function() { controller.abort(); }, 60000) : null;
     var fetchOpts = {
@@ -241,7 +244,19 @@ function callServerApi(funcName) {
       .catch(function(err) {
         if (timeoutId) clearTimeout(timeoutId);
         var normErr = err && err.name === 'AbortError' ? new Error('通信がタイムアウトしました（60秒）') : err;
-        recordClientError('api:' + funcName, normErr);
+        var wentHidden = startedHidden ||
+          (typeof document !== 'undefined' && Boolean(document.hidden)) ||
+          ((state.hiddenTransitionCount || 0) !== startHiddenCount);
+        if (wentHidden && isNetworkDisconnectError(normErr)) {
+          if (normErr && typeof normErr === 'object') {
+            try { normErr._hiddenAbort = true; } catch (e) {}
+          }
+        } else {
+          recordClientError('api:' + funcName, normErr);
+          if (normErr && typeof normErr === 'object') {
+            try { normErr._clientLogged = true; } catch (e) {}
+          }
+        }
         reject(normErr);
       });
   });
@@ -350,6 +365,18 @@ function saveErrorLogs() {
   } catch (e) {}
 }
 
+function isNetworkDisconnectError(err) {
+  var msg = String((err && err.message) ? err.message : (err || '')).toLowerCase();
+  if (!msg) return false;
+  return (
+    msg.indexOf('load failed') !== -1 ||
+    msg.indexOf('failed to fetch') !== -1 ||
+    msg.indexOf('networkerror') !== -1 ||
+    msg.indexOf('network connection was lost') !== -1 ||
+    msg.indexOf('the internet connection appears to be offline') !== -1
+  );
+}
+
 function recordClientError(source, errOrMsg, extra) {
   try {
     var msg = (errOrMsg && errOrMsg.message) ? errOrMsg.message : String(errOrMsg || 'Unknown error');
@@ -449,12 +476,13 @@ function enqueueOutboxMutation(funcName, payload) {
   return flushOutbox();
 }
 
-function flushOutbox() {
+function flushOutbox(allowVisibleResumeRetry) {
   coalesceOutbox_();
   if (state.isFlushingOutbox || !state.pendingOutbox || state.pendingOutbox.length === 0) {
     return Promise.resolve(true);
   }
   state.isFlushingOutbox = true;
+  var canRetryOnResume = allowVisibleResumeRetry !== false;
 
   function buildNextChunk() {
     var chunk = [];
@@ -529,8 +557,29 @@ function flushOutbox() {
       })
       .catch(function(err) {
         var msg = (err && err.message) ? err.message : String(err || '通信エラー');
+        var isHiddenAbort = Boolean(
+          (err && err._hiddenAbort) ||
+          (typeof document !== 'undefined' && document.hidden && isNetworkDisconnectError(err))
+        );
+        if (isHiddenAbort) {
+          state.outboxLastError = '';
+          state.isFlushingOutbox = false;
+          if (typeof renderHome === 'function') renderHome();
+          var isVisibleOnline = (typeof document === 'undefined' || !document.hidden) &&
+            (typeof navigator === 'undefined' || navigator.onLine !== false);
+          if (canRetryOnResume && isVisibleOnline && state.pendingOutbox && state.pendingOutbox.length > 0) {
+            return new Promise(function(resolve) {
+              setTimeout(function() {
+                flushOutbox(false).then(resolve);
+              }, 150);
+            });
+          }
+          return false;
+        }
         state.outboxLastError = msg;
-        recordClientError('outbox_flush', msg, { pendingCount: (state.pendingOutbox || []).length });
+        if (!err || !err._clientLogged) {
+          recordClientError('outbox_flush', msg, { pendingCount: (state.pendingOutbox || []).length });
+        }
         showToast('同期エラー: ' + msg);
         state.isFlushingOutbox = false;
         if (typeof renderHome === 'function') renderHome();

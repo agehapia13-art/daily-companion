@@ -990,7 +990,15 @@ window.addEventListener('DOMContentLoaded', function() {
 });
 
 document.addEventListener('visibilitychange', function() {
+  if (document.hidden) {
+    state.hiddenTransitionCount = (state.hiddenTransitionCount || 0) + 1;
+    return;
+  }
   if (document.visibilityState === 'visible' && state.authKey && (isGasEnvironment() || state.apiUrl)) {
+    if (state.pendingOutbox && state.pendingOutbox.length > 0) {
+      if (typeof flushOutbox === 'function') flushOutbox();
+      return;
+    }
     if (Date.now() - state.lastFetchedAt > 15000) {
       syncFromServer(false);
     }

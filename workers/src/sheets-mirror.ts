@@ -7,6 +7,10 @@ export type MirrorEvent =
   | { type: 'sync_snapshot' }
   | { type: 'set_memory'; key: string; value: string };
 
+export interface MirrorToSheetsOptions {
+  rethrowOnError?: boolean;
+}
+
 const SHEETS_API_BASE = 'https://sheets.googleapis.com/v4/spreadsheets';
 
 const TASK_HEADERS = [
@@ -283,6 +287,17 @@ async function enqueueMirrorFailure(
   errorMsg: string
 ): Promise<void> {
   try {
+    if (event.type === 'sync_snapshot') {
+      const existing = await env.DB.prepare(
+        "SELECT id FROM mirror_queue WHERE action_type = 'sync_snapshot' AND retry_count < 5 ORDER BY id DESC LIMIT 1"
+      ).first<{ id: number }>();
+      if (existing) {
+        await env.DB.prepare('UPDATE mirror_queue SET last_error = ?, created_at = ? WHERE id = ?')
+          .bind(errorMsg.slice(0, 1000), formatJstIso(), existing.id)
+          .run();
+        return;
+      }
+    }
     await env.DB.prepare(
       `INSERT INTO mirror_queue (action_type, payload_json, retry_count, last_error, created_at)
        VALUES (?, ?, 0, ?, ?)`
@@ -296,16 +311,41 @@ async function enqueueMirrorFailure(
 
 export async function drainMirrorQueue(env: Env): Promise<number> {
   const { results } = await env.DB.prepare(
-    `SELECT id, payload_json, retry_count FROM mirror_queue WHERE retry_count < 5 ORDER BY id ASC LIMIT 10`
-  ).all<{ id: number; payload_json: string; retry_count: number }>();
+    `SELECT id, action_type, payload_json, retry_count FROM mirror_queue WHERE retry_count < 5 ORDER BY id ASC LIMIT 50`
+  ).all<{ id: number; action_type: string; payload_json: string; retry_count: number }>();
 
   if (!results || results.length === 0) return 0;
 
-  let processed = 0;
+  const nonSnapshotRows: typeof results = [];
+  const snapshotRows: typeof results = [];
   for (const row of results) {
+    if (row.action_type === 'sync_snapshot') {
+      snapshotRows.push(row);
+    } else {
+      nonSnapshotRows.push(row);
+    }
+  }
+
+  // べき等な sync_snapshot は最新1件のみ残し、古い重複行を事前整理する
+  if (snapshotRows.length > 1) {
+    const staleIds = snapshotRows.slice(0, -1).map((r) => r.id);
+    const placeholders = staleIds.map(() => '?').join(',');
+    await env.DB.prepare(`DELETE FROM mirror_queue WHERE id IN (${placeholders})`)
+      .bind(...staleIds)
+      .run();
+  }
+
+  // Workers 1 invocation あたりの subrequest 上限(50)を超えないよう安全な件数に制限する
+  const targets = nonSnapshotRows.slice(0, 6);
+  if (snapshotRows.length > 0) {
+    targets.push(snapshotRows[snapshotRows.length - 1]);
+  }
+
+  let processed = 0;
+  for (const row of targets) {
     try {
       const event = JSON.parse(row.payload_json) as MirrorEvent;
-      await mirrorToSheets(env, [event]);
+      await mirrorToSheets(env, [event], { rethrowOnError: true });
       await env.DB.prepare('DELETE FROM mirror_queue WHERE id = ?').bind(row.id).run();
       processed += 1;
     } catch (err) {
@@ -324,7 +364,11 @@ export async function drainMirrorQueue(env: Env): Promise<number> {
   return processed;
 }
 
-export async function mirrorToSheets(env: Env, events: MirrorEvent[]): Promise<void> {
+export async function mirrorToSheets(
+  env: Env,
+  events: MirrorEvent[],
+  options: MirrorToSheetsOptions = {}
+): Promise<void> {
   if (!events || events.length === 0 || !env.SPREADSHEET_ID) return;
 
   try {
@@ -361,6 +405,9 @@ export async function mirrorToSheets(env: Env, events: MirrorEvent[]): Promise<v
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error('[sheets-mirror] mirrorToSheets error:', msg);
+    if (options.rethrowOnError) {
+      throw err;
+    }
     for (const ev of events) {
       await enqueueMirrorFailure(env, ev, msg);
     }

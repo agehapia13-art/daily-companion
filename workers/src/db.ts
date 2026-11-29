@@ -1,4 +1,9 @@
 import {
+  findProjectEntry,
+  getProjectEntryResourceUrl,
+  parseProjectFoldersIndex
+} from './drive-project';
+import {
   Env,
   FastState,
   HabitSnapshotItem,
@@ -617,9 +622,47 @@ export async function buildListsSnapshot(
 // 5. AI アクション適用（Tasks / Shopping / InputStock / Routines / Habits）
 // ==========================================
 
+function resolveTaskDocUrl(
+  act: any,
+  createdProjectUrlMap?: Record<string, string>,
+  rawProjectFolders?: string
+): string | null {
+  if (!act) return null;
+  if (act.doc_url !== undefined) {
+    return String(act.doc_url || '').trim();
+  }
+  const projQuery = act.project_name ? String(act.project_name).trim() : '';
+  if (!projQuery) return null;
+
+  const qNoDate = projQuery.replace(/^\d{4}_/, '').trim();
+  if (createdProjectUrlMap && typeof createdProjectUrlMap === 'object') {
+    if (createdProjectUrlMap[projQuery]) return createdProjectUrlMap[projQuery];
+    for (const key of Object.keys(createdProjectUrlMap)) {
+      const keyNoDate = key.replace(/^\d{4}_/, '').trim();
+      if (key === projQuery || (qNoDate && keyNoDate === qNoDate)) {
+        return createdProjectUrlMap[key];
+      }
+      if (qNoDate && (key.includes(qNoDate) || qNoDate.includes(keyNoDate))) {
+        return createdProjectUrlMap[key];
+      }
+    }
+  }
+
+  if (rawProjectFolders) {
+    const entries = parseProjectFoldersIndex(rawProjectFolders);
+    const matched = findProjectEntry(entries, projQuery);
+    if (matched) {
+      return getProjectEntryResourceUrl(matched) || null;
+    }
+  }
+  return null;
+}
+
 export async function applyTaskActions(
   env: Env,
-  actions: any[]
+  actions: any[],
+  createdProjectUrlMap?: Record<string, string>,
+  rawProjectFolders?: string
 ): Promise<{ notices: string[]; completedIds: string[] }> {
   const notices: string[] = [];
   const completedIds: string[] = [];
@@ -641,7 +684,7 @@ export async function applyTaskActions(
       const dueDate = act.due_date ? String(act.due_date).trim() : '';
       const memo = act.memo ? String(act.memo).trim() : '';
       const remindContext = normalizeTaskRemindContext(addTitle, act.remind_context);
-      const docUrl = act.doc_url ? String(act.doc_url).trim() : '';
+      const docUrl = resolveTaskDocUrl(act, createdProjectUrlMap, rawProjectFolders) || '';
       const estMins = clampEstimatedMins(act.estimated_mins) || getDefaultTaskEstimatedMins(addTitle);
 
       await env.DB.prepare(
@@ -727,13 +770,13 @@ export async function applyTaskActions(
 
         let updatedDocUrl = String(t.docUrl || '').trim();
         let urlLinked = false;
-        if (act.doc_url !== undefined) {
-          const nextDocUrl = String(act.doc_url || '').trim();
-          if (nextDocUrl !== updatedDocUrl) {
-            updatedDocUrl = nextDocUrl;
+        const resolvedDocUrl = resolveTaskDocUrl(act, createdProjectUrlMap, rawProjectFolders);
+        if (resolvedDocUrl !== null) {
+          if (resolvedDocUrl !== updatedDocUrl) {
+            updatedDocUrl = resolvedDocUrl;
             hasChanges = true;
           }
-          urlLinked = Boolean(nextDocUrl);
+          urlLinked = Boolean(resolvedDocUrl);
         }
 
         let updatedMins = t.estimatedMins;

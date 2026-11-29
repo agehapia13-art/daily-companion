@@ -18,6 +18,7 @@ import {
   updateCycleStampsSafely
 } from './db';
 import { composeHomeDeck, formatUncompletedTasksForContext } from './deck-engine';
+import { applyProjectActions } from './drive-project';
 import { uploadBase64ImageToDrive } from './media';
 import {
   CHAT_RESPONSE_SCHEMA,
@@ -1281,8 +1282,31 @@ export async function handleChatStream(
       let dbMutated = false;
 
       try {
+        let createdProjectUrlMap: Record<string, string> = {};
+        if (Array.isArray(aiResult.project_actions) && aiResult.project_actions.length > 0) {
+          try {
+            const projRes = await applyProjectActions(env, aiResult.project_actions, memory);
+            executedNotices.push(...projRes.notices);
+            createdProjectUrlMap = projRes.createdUrlMap;
+            if (projRes.dbMutated) dbMutated = true;
+            for (const mp of projRes.updatedMemoryPairs) {
+              memory[mp.key] = mp.value;
+              mirrorEvents.push({ type: 'set_memory', key: mp.key, value: mp.value });
+            }
+          } catch (projErr) {
+            const msg = projErr instanceof Error ? projErr.message : String(projErr);
+            console.error('プロジェクト連携エラー:', msg);
+            executedNotices.push(`⚠️ プロジェクト連携に失敗しました: ${msg.slice(0, 120)}`);
+          }
+        }
+
         if (Array.isArray(aiResult.task_actions) && aiResult.task_actions.length > 0) {
-          const taskRes = await applyTaskActions(env, aiResult.task_actions);
+          const taskRes = await applyTaskActions(
+            env,
+            aiResult.task_actions,
+            createdProjectUrlMap,
+            memory.project_folders
+          );
           executedNotices.push(...taskRes.notices);
           if (taskRes.notices.length > 0) {
             dbMutated = true;

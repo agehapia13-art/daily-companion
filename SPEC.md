@@ -1,6 +1,6 @@
 # 📐 Companion Cockpit (Daily Companion v2) — システム全体設計仕様書
 
-> **最終更新**: 2026-11-29 13:55 JST
+> **最終更新**: 2026-11-29 14:44 JST
 
 本仕様書は、[GRAND_DESIGN.md](GRAND_DESIGN.md) の思想に基づき構築する **マイコックピット（Companion Cockpit v2 / 旧称: 生活伴走システム）** の全体像・アーキテクチャ・画面仕様・データモデル・API・AI稼働設計・外部連携・運用仕様を定義する。PWA アプリ名（`manifest.json`）・`<title>`・プロンプト内の自称は **「マイコックピット」**（コックピット計器モチーフのベクターアイコン）に統一する。
 
@@ -420,3 +420,4 @@ GAS の時間主導トリガーは以下の3本とし、論理日境界は従来
 - **2026-11-28 10:54**: `workers/src/sheets-mirror.ts` の `syncSnapshotToSheets()` 内で `routines` テーブルの旧カラム名（`name`, `last_generated`）を参照していたため `sync_snapshot` が `D1_ERROR: no such column: name` で失敗し、D1→スプレッドシート同期が停止していた不具合を修正（`title`, `last_generated_at` へ統一）。これにより、前日完了済みルーティンタスクがスプレッドシート上で未完了のまま残り深夜バッチの重複ガードに引っかかる問題を解消。
 - **2026-11-29 00:52**: Home デッキの単方向「別の候補」ボタンを廃止し、3枚単位の双方向ページネーション（`.deck-pager`）と、有効カード配列末尾に常時配置される説明なし1行の「別の候補を生成する」カード（`apiRefreshDeck` の `mode: 'append'` による既存保持・末尾追記、`isLowMode` 対応）を実装（`dc-pwa-v51`）。
 - **2026-11-29 13:55**: `2026-11-29T03:45:40Z` Outbox `Load failed` 診断ログおよび D1 `mirror_queue` 滞留の根本修正。①PWA 側でバックグラウンド移行中のネットワーク切断による一時的 `Load failed` ノイズ・二重エラー記録を抑止し、`visibilitychange` 復帰時に `pendingOutbox` がある場合は 15 秒ガードをバイパスして即時再送するよう改善（`web/js/state-api.js`, `web/js/chat-lists-view.js`, `dc-pwa-v52`）。②Workers 側 `mirrorToSheets` の `rethrowOnError` オプション追加および `drainMirrorQueue` の `sync_snapshot` 重複集約・安全な件数制限により、`Too many subrequests` による無限再登録ループを解消（`workers/src/sheets-mirror.ts`）。
+- **2026-11-29 14:44**: Workers チャットにおける Google Docs/Drive プロジェクト連携（`project_actions` ＆ `task_actions` の `project_name` 解決）を実装（`workers/src/drive-project.ts` 新設、`workers/src/db.ts`, `workers/src/chat.ts` 更新）。OAuth 同意画面の本番公開と `privacy.html` 追加も実施。

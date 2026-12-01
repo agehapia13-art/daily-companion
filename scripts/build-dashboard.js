@@ -270,7 +270,7 @@ function encodeRgbPng(width, height, rawScanlines) {
 }
 
 function buildServiceWorkerJs() {
-  return `const CACHE_NAME = 'dc-pwa-v52';
+  return `const CACHE_NAME = 'dc-pwa-v53';
 const PRECACHE_URLS = [
   './',
   './index.html',

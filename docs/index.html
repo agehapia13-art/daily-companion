@@ -1994,7 +1994,7 @@
           <button type="button" id="importSheetsBtn" onclick="runImportFromSheets()" class="settings-row-btn" style="width:100%;justify-content:center;padding:8px 10px;font-size:12px;">シートからD1へ取り込む</button>
         </div>
       </div>
-      <div id="appBuildVersion" style="margin-top:10px;text-align:center;font-size:11px;color:var(--text-muted);opacity:0.75;">Version: dc-pwa-v52</div>
+      <div id="appBuildVersion" style="margin-top:10px;text-align:center;font-size:11px;color:var(--text-muted);opacity:0.75;">Version: dc-pwa-v53</div>
     </div>
   </div>
 
@@ -2089,8 +2089,39 @@
       outboxLastError: '',
       hiddenTransitionCount: 0,
       errorLogs: [],
-      toastTimer: null
+      toastTimer: null,
+      deferredRender: false
     };
+
+    function isUserEditingRenderTarget() {
+      if (state.isStartAdjustOpen) return true;
+      if (state.reflection && state.reflection.isAdjustOpen) return true;
+      if (state.showCustomForm || state.adjustingCardId || state.adjustingListItem) return true;
+      if (typeof document === 'undefined') return false;
+      var active = document.activeElement;
+      if (!active || !active.tagName) return false;
+      var tag = String(active.tagName).toUpperCase();
+      var isEditable = (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(active.isContentEditable));
+      if (!isEditable) return false;
+      var homeCenter = document.getElementById('homeCenterArea');
+      if (homeCenter && homeCenter.contains(active)) return true;
+      var listsContent = document.getElementById('listsContent');
+      if (listsContent && listsContent.contains(active)) return true;
+      return false;
+    }
+
+    function requestSyncRender(mode, force) {
+      if (!force && isUserEditingRenderTarget()) {
+        state.deferredRender = true;
+        return;
+      }
+      state.deferredRender = false;
+      if (mode === 'home') {
+        if (typeof renderHome === 'function') renderHome();
+        return;
+      }
+      if (typeof renderAll === 'function') renderAll();
+    }
 
     function isGasEnvironment() {
       return typeof google !== 'undefined' && google.script && google.script.run;
@@ -2548,7 +2579,7 @@
               recordClientError('outbox_batch', firstErr, { remaining: state.pendingOutbox.length });
               showToast('同期エラー: ' + firstErr);
               state.isFlushingOutbox = false;
-              if (typeof renderHome === 'function') renderHome();
+              requestSyncRender('home', false);
               return false;
             }
 
@@ -2558,11 +2589,11 @@
                 applyServerStatePayload(res);
               }
               saveLocalSnapshot();
-              renderAll();
+              requestSyncRender('all', false);
               state.isFlushingOutbox = false;
               return true;
             }
-            if (typeof renderHome === 'function') renderHome();
+            requestSyncRender('home', false);
             return processBatch();
           })
           .catch(function(err) {
@@ -2574,7 +2605,7 @@
             if (isHiddenAbort) {
               state.outboxLastError = '';
               state.isFlushingOutbox = false;
-              if (typeof renderHome === 'function') renderHome();
+              requestSyncRender('home', false);
               var isVisibleOnline = (typeof document === 'undefined' || !document.hidden) &&
                 (typeof navigator === 'undefined' || navigator.onLine !== false);
               if (canRetryOnResume && isVisibleOnline && state.pendingOutbox && state.pendingOutbox.length > 0) {
@@ -2592,7 +2623,7 @@
             }
             showToast('同期エラー: ' + msg);
             state.isFlushingOutbox = false;
-            if (typeof renderHome === 'function') renderHome();
+            requestSyncRender('home', false);
             return false;
           });
       }
@@ -2706,7 +2737,7 @@
           }
           saveLocalSnapshot();
           closeSettingsModal();
-          renderAll();
+          requestSyncRender('all', Boolean(manual));
           if (manual) showToast('同期しました');
         })
         .catch(function(err) {
@@ -3118,7 +3149,7 @@
       );
     }
 
-    function renderHome() {
+    function renderHomeBody_() {
       var metaEl = document.getElementById('homeMeta');
       if (metaEl) metaEl.textContent = state.weatherLine || '横浜・磯子';
 
@@ -3390,6 +3421,20 @@
 
       center.innerHTML = parts.join('');
       bindSwipeHandlers();
+    }
+
+    function flushDeferredRenderAfterHome_() {
+      if (!state.deferredRender) return;
+      if (typeof isUserEditingRenderTarget === 'function' && isUserEditingRenderTarget()) return;
+      state.deferredRender = false;
+      if (typeof renderNav === 'function') renderNav();
+      if (state.tab === 'talk' && typeof renderChat === 'function') renderChat();
+      if (state.tab === 'lists' && typeof renderLists === 'function') renderLists();
+    }
+
+    function renderHome() {
+      renderHomeBody_();
+      flushDeferredRenderAfterHome_();
     }
 
     function dismissBriefing() {
@@ -3871,6 +3916,10 @@
         scrollToChatBottom();
       }
       if (next === 'lists') renderLists();
+      if (state.deferredRender && typeof isUserEditingRenderTarget === 'function' && !isUserEditingRenderTarget()) {
+        state.deferredRender = false;
+        if (next !== 'home' && typeof renderHome === 'function') renderHome();
+      }
     }
 
     function switchListSubTab(sub) {
@@ -4318,7 +4367,7 @@
       renderChat();
     }
 
-    function renderLists() {
+    function renderListsBody_() {
       ['tasks', 'shopping', 'stock', 'habits'].forEach(function(k) {
         var btn = document.getElementById('seg-' + k);
         if (btn) btn.classList.toggle('active', state.listSubTab === k);
@@ -4439,6 +4488,20 @@
               renderListDurAdjustCard('habits', h.id, habitTitle)
             );
           }).join('');
+    }
+
+    function flushDeferredRenderAfterLists_() {
+      if (!state.deferredRender) return;
+      if (typeof isUserEditingRenderTarget === 'function' && isUserEditingRenderTarget()) return;
+      state.deferredRender = false;
+      if (typeof renderNav === 'function') renderNav();
+      if (typeof renderHome === 'function') renderHome();
+      if (state.tab === 'talk' && typeof renderChat === 'function') renderChat();
+    }
+
+    function renderLists() {
+      renderListsBody_();
+      flushDeferredRenderAfterLists_();
     }
 
     function getListMemoCardId(kind, itemId) {
@@ -4710,6 +4773,7 @@
     }
 
     function renderAll() {
+      state.deferredRender = false;
       renderNav();
       renderHome();
       if (state.tab === 'talk') renderChat();

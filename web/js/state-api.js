@@ -79,8 +79,39 @@ var state = {
   outboxLastError: '',
   hiddenTransitionCount: 0,
   errorLogs: [],
-  toastTimer: null
+  toastTimer: null,
+  deferredRender: false
 };
+
+function isUserEditingRenderTarget() {
+  if (state.isStartAdjustOpen) return true;
+  if (state.reflection && state.reflection.isAdjustOpen) return true;
+  if (state.showCustomForm || state.adjustingCardId || state.adjustingListItem) return true;
+  if (typeof document === 'undefined') return false;
+  var active = document.activeElement;
+  if (!active || !active.tagName) return false;
+  var tag = String(active.tagName).toUpperCase();
+  var isEditable = (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(active.isContentEditable));
+  if (!isEditable) return false;
+  var homeCenter = document.getElementById('homeCenterArea');
+  if (homeCenter && homeCenter.contains(active)) return true;
+  var listsContent = document.getElementById('listsContent');
+  if (listsContent && listsContent.contains(active)) return true;
+  return false;
+}
+
+function requestSyncRender(mode, force) {
+  if (!force && isUserEditingRenderTarget()) {
+    state.deferredRender = true;
+    return;
+  }
+  state.deferredRender = false;
+  if (mode === 'home') {
+    if (typeof renderHome === 'function') renderHome();
+    return;
+  }
+  if (typeof renderAll === 'function') renderAll();
+}
 
 function isGasEnvironment() {
   return typeof google !== 'undefined' && google.script && google.script.run;
@@ -538,7 +569,7 @@ function flushOutbox(allowVisibleResumeRetry) {
           recordClientError('outbox_batch', firstErr, { remaining: state.pendingOutbox.length });
           showToast('同期エラー: ' + firstErr);
           state.isFlushingOutbox = false;
-          if (typeof renderHome === 'function') renderHome();
+          requestSyncRender('home', false);
           return false;
         }
 
@@ -548,11 +579,11 @@ function flushOutbox(allowVisibleResumeRetry) {
             applyServerStatePayload(res);
           }
           saveLocalSnapshot();
-          renderAll();
+          requestSyncRender('all', false);
           state.isFlushingOutbox = false;
           return true;
         }
-        if (typeof renderHome === 'function') renderHome();
+        requestSyncRender('home', false);
         return processBatch();
       })
       .catch(function(err) {
@@ -564,7 +595,7 @@ function flushOutbox(allowVisibleResumeRetry) {
         if (isHiddenAbort) {
           state.outboxLastError = '';
           state.isFlushingOutbox = false;
-          if (typeof renderHome === 'function') renderHome();
+          requestSyncRender('home', false);
           var isVisibleOnline = (typeof document === 'undefined' || !document.hidden) &&
             (typeof navigator === 'undefined' || navigator.onLine !== false);
           if (canRetryOnResume && isVisibleOnline && state.pendingOutbox && state.pendingOutbox.length > 0) {
@@ -582,7 +613,7 @@ function flushOutbox(allowVisibleResumeRetry) {
         }
         showToast('同期エラー: ' + msg);
         state.isFlushingOutbox = false;
-        if (typeof renderHome === 'function') renderHome();
+        requestSyncRender('home', false);
         return false;
       });
   }
@@ -696,7 +727,7 @@ function syncFromServer(manual) {
       }
       saveLocalSnapshot();
       closeSettingsModal();
-      renderAll();
+      requestSyncRender('all', Boolean(manual));
       if (manual) showToast('同期しました');
     })
     .catch(function(err) {

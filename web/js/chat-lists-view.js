@@ -11,6 +11,10 @@ function switchTab(next) {
     scrollToChatBottom();
   }
   if (next === 'lists') renderLists();
+  if (state.deferredRender && typeof isUserEditingRenderTarget === 'function' && !isUserEditingRenderTarget()) {
+    state.deferredRender = false;
+    if (next !== 'home' && typeof renderHome === 'function') renderHome();
+  }
 }
 
 function switchListSubTab(sub) {
@@ -458,7 +462,7 @@ function restoreFailedMessage(errId) {
   renderChat();
 }
 
-function renderLists() {
+function renderListsBody_() {
   ['tasks', 'shopping', 'stock', 'habits'].forEach(function(k) {
     var btn = document.getElementById('seg-' + k);
     if (btn) btn.classList.toggle('active', state.listSubTab === k);
@@ -579,6 +583,20 @@ function renderLists() {
           renderListDurAdjustCard('habits', h.id, habitTitle)
         );
       }).join('');
+}
+
+function flushDeferredRenderAfterLists_() {
+  if (!state.deferredRender) return;
+  if (typeof isUserEditingRenderTarget === 'function' && isUserEditingRenderTarget()) return;
+  state.deferredRender = false;
+  if (typeof renderNav === 'function') renderNav();
+  if (typeof renderHome === 'function') renderHome();
+  if (state.tab === 'talk' && typeof renderChat === 'function') renderChat();
+}
+
+function renderLists() {
+  renderListsBody_();
+  flushDeferredRenderAfterLists_();
 }
 
 function getListMemoCardId(kind, itemId) {
@@ -850,6 +868,7 @@ function closeImageLightbox() {
 }
 
 function renderAll() {
+  state.deferredRender = false;
   renderNav();
   renderHome();
   if (state.tab === 'talk') renderChat();

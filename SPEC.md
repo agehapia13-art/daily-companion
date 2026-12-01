@@ -1,6 +1,6 @@
 # 📐 Companion Cockpit (Daily Companion v2) — システム全体設計仕様書
 
-> **最終更新**: 2026-12-01 20:00 JST
+> **最終更新**: 2026-12-01 22:47 JST
 
 本仕様書は、[GRAND_DESIGN.md](GRAND_DESIGN.md) の思想に基づき構築する **マイコックピット（Companion Cockpit v2 / 旧称: 生活伴走システム）** の全体像・アーキテクチャ・画面仕様・データモデル・API・AI稼働設計・外部連携・運用仕様を定義する。PWA アプリ名（`manifest.json`）・`<title>`・プロンプト内の自称は **「マイコックピット」**（コックピット計器モチーフのベクターアイコン）に統一する。
 
@@ -422,3 +422,4 @@ GAS の時間主導トリガーは以下の3本とし、論理日境界は従来
 - **2026-11-29 13:55**: `2026-11-29T03:45:40Z` Outbox `Load failed` 診断ログおよび D1 `mirror_queue` 滞留の根本修正。①PWA 側でバックグラウンド移行中のネットワーク切断による一時的 `Load failed` ノイズ・二重エラー記録を抑止し、`visibilitychange` 復帰時に `pendingOutbox` がある場合は 15 秒ガードをバイパスして即時再送するよう改善（`web/js/state-api.js`, `web/js/chat-lists-view.js`, `dc-pwa-v52`）。②Workers 側 `mirrorToSheets` の `rethrowOnError` オプション追加および `drainMirrorQueue` の `sync_snapshot` 重複集約・安全な件数制限により、`Too many subrequests` による無限再登録ループを解消（`workers/src/sheets-mirror.ts`）。
 - **2026-11-29 14:44**: Workers チャットにおける Google Docs/Drive プロジェクト連携（`project_actions` ＆ `task_actions` の `project_name` 解決）を実装（`workers/src/drive-project.ts` 新設、`workers/src/db.ts`, `workers/src/chat.ts` 更新）。OAuth 同意画面の本番公開と `privacy.html` 追加も実施。
 - **2026-12-01 20:00**: `2026-12-01 10:41〜19:16` チャット毎に月報完成が繰り返し報告される不具合を修正。①Chat 動的コンテキスト（`workers/src/chat.ts`, `src/CompanionChat.js`, `src/MemoryStore.js`）および `src/Prompts.js` から月報通知を削除。②Home デイリーブリーフィング（`buildDailyBriefingObj`）へ月報完成通知を集約し、ブリーフィング確認（閉じる／行動開始）時に `monthly_report_ready` を `'FALSE'` へ消費＋シートミラーする仕組みを実装（`workers/src/api-core.ts`, `workers/src/deck-engine.ts`, `workers/src/weather.ts`, `src/Api.js`, `src/DeckEngine.js`, `src/Batch.js`）。あわせて D1・スプレッドシートの `monthly_report_ready` を `'FALSE'` へ修復し、スプレッドシート側 `prompt_core` を同期。
+- **2026-12-01 22:47**: タイマーの時刻調整中やフォーム入力中にバックグラウンド同期（`flushOutbox` / 自動 `syncFromServer`）が完了すると `innerHTML` 全置換により入力中状態・ピッカーが強制解除される不具合を修正。`web/js/state-api.js` に編集中・調整中判定（`isUserEditingRenderTarget`）と再描画保留（`requestSyncRender` / `state.deferredRender`）を導入し、`web/js/home-view.js` / `web/js/chat-lists-view.js` の明示操作後・タブ切替後の再描画で保留を消化するよう対応（`dc-pwa-v53`）。

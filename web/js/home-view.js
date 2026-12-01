@@ -90,7 +90,7 @@ function renderDurSliderHtml(sliderId, displayId, oninputFn, currentMins) {
   );
 }
 
-function renderHome() {
+function renderHomeBody_() {
   var metaEl = document.getElementById('homeMeta');
   if (metaEl) metaEl.textContent = state.weatherLine || '横浜・磯子';
 
@@ -362,6 +362,20 @@ function renderHome() {
 
   center.innerHTML = parts.join('');
   bindSwipeHandlers();
+}
+
+function flushDeferredRenderAfterHome_() {
+  if (!state.deferredRender) return;
+  if (typeof isUserEditingRenderTarget === 'function' && isUserEditingRenderTarget()) return;
+  state.deferredRender = false;
+  if (typeof renderNav === 'function') renderNav();
+  if (state.tab === 'talk' && typeof renderChat === 'function') renderChat();
+  if (state.tab === 'lists' && typeof renderLists === 'function') renderLists();
+}
+
+function renderHome() {
+  renderHomeBody_();
+  flushDeferredRenderAfterHome_();
 }
 
 function dismissBriefing() {

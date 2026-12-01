@@ -69,9 +69,10 @@ const DECK_RESPONSE_SCHEMA = {
  * @param {Array<string>} todayEvents
  * @param {Array<Object>} uncompletedTasks
  * @param {string} todayStr
+ * @param {boolean} [monthlyReportReady]
  * @return {Object}
  */
-function buildDailyBriefingObj(weatherInfo, pressureAlert, workMode, todayEvents, uncompletedTasks, todayStr) {
+function buildDailyBriefingObj(weatherInfo, pressureAlert, workMode, todayEvents, uncompletedTasks, todayStr, monthlyReportReady) {
   const weatherLine = formatWeatherLineForHome(weatherInfo, pressureAlert, workMode);
   const pressureTxt = pressureAlert === 'TRUE' ? '⚠️ 気圧急降下注意' : '気圧は安定';
 
@@ -94,6 +95,9 @@ function buildDailyBriefingObj(weatherInfo, pressureAlert, workMode, todayEvents
     lines.push((urgent.length > 0 ? '期限: ' : '優先: ') + names);
   } else if (weatherLine) {
     lines.push(weatherLine);
+  }
+  if (monthlyReportReady) {
+    lines.push('📝 先月の振り返りまとめをNotionにまとめました');
   }
 
   return {

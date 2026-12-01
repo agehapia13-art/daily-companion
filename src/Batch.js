@@ -267,6 +267,13 @@ function dailyMidnightBatch() {
       setMemoryValue('monthly_report_ready', 'TRUE');
       workersSyncPayload.memoryUpdates.monthly_report_ready = 'TRUE';
       Logger.log('月報生成・Notion投稿・フラグ設定完了: ' + prevMonthStr);
+    } else if (memory.monthly_report_ready === 'TRUE') {
+      const prevFast = loadFastState(now);
+      if (prevFast && prevFast.dailyBriefing && prevFast.dailyBriefing.dismissed) {
+        setMemoryValue('monthly_report_ready', 'FALSE');
+        workersSyncPayload.memoryUpdates.monthly_report_ready = 'FALSE';
+        Logger.log('確認済み月報通知フラグをリセットしました');
+      }
     }
   } catch (monthlyErr) {
     Logger.log('毎月1日処理エラー: ' + monthlyErr.message);
@@ -321,7 +328,8 @@ function dailyMidnightBatch() {
       workBoundary.workMode,
       workBoundary.todayEvents,
       latestUncompletedTasks,
-      todayStr
+      todayStr,
+      freshMemory.monthly_report_ready === 'TRUE'
     );
     fastState.aiDeck = generateAiDeck({
       reason: 'midnight_init',

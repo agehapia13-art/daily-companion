@@ -480,7 +480,8 @@ export function buildDailyBriefingObj(
   todayEvents: string[],
   uncompletedTasks: TaskSnapshotItem[],
   todayStr: string,
-  now: Date = new Date()
+  now: Date = new Date(),
+  monthlyReportReady: boolean = false
 ): DailyBriefing {
   const weatherLine = formatWeatherLineForHome(weatherInfo, pressureAlert, workMode);
   const pressureTxt = pressureAlert === 'TRUE' ? '⚠️ 気圧急降下注意' : '気圧は安定';
@@ -506,6 +507,9 @@ export function buildDailyBriefingObj(
     lines.push((urgent.length > 0 ? '期限: ' : '優先: ') + names);
   } else if (weatherLine) {
     lines.push(weatherLine);
+  }
+  if (monthlyReportReady) {
+    lines.push('📝 先月の振り返りまとめをNotionにまとめました');
   }
 
   return {

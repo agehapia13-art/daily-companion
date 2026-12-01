@@ -649,11 +649,6 @@ function buildChatPayload(params: {
     `【時間の鏡（現在の予定・次の境界までの残り時間）】: ${precomputed.boundarySummary || 'なし'}`
   );
 
-  if (memory.monthly_report_ready === 'TRUE') {
-    dynamicLines.push(
-      '【月報通知】: 今回は返信末尾に「先月の振り返りまとめをNotionにまとめておきました！」と添えること'
-    );
-  }
   if (precomputed.stampsFormatted) {
     dynamicLines.push(`【活動・メンテナンス最終記録 (cycle_stamps)】:\n${precomputed.stampsFormatted}`);
   }

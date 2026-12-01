@@ -184,7 +184,6 @@ function getDefaultPromptCore() {
 4. 状態反映と通知連携:
    - 疲労・だるさの訴え時は \`state_changes.mark_low_mode: true\`、昼食・就寝等のシステムアンカー完了時は \`state_changes.completed_anchor_id\`（例: \`anchor_breakfast\`, \`anchor_lunch\`, \`anchor_sleep\`）を出力する。
    - 実行したDB操作は UI 上の静かなバッジ等で自動表示されるため、\`reply_text\` で結果を全件箇条書き復唱せず要点のみ簡潔に伝える。
-   - 【月報通知フラグ】が TRUE の場合は、返信末尾に「先月の振り返りまとめをNotionにまとめておきました！」と添える。
 
 【応答モード契約】
 - DB操作・リスケ・相談・予定整理・調べ物・体調配慮時: \`reply_mode: "reply"\` として簡潔で実務的な \`reply_text\` を返す。

@@ -292,9 +292,6 @@ function buildChatPayload_(userText, imageBlobs, todayLogsText, memory, precompu
   dynamicLines.push(`【直前のやり取りからの経過時間(Δt)】: ${pre.elapsedStr || '初回'}`);
   dynamicLines.push(`【時間の鏡（現在の予定・次の境界までの残り時間）】: ${(pre.boundaryInfo && pre.boundaryInfo.summaryText) ? pre.boundaryInfo.summaryText : 'なし'}`);
 
-  if (mem.monthly_report_ready === 'TRUE') {
-    dynamicLines.push('【月報通知フラグ】: TRUE');
-  }
   if (pre.stampsFormatted) {
     dynamicLines.push(`【活動・メンテナンス最終記録 (cycle_stamps)】:\n${pre.stampsFormatted}`);
   }

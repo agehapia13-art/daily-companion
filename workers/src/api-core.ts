@@ -423,6 +423,19 @@ async function executeCompleteSessionCore(
 // 2. Public API Endpoints
 // =============================================================================
 
+async function consumeMonthlyReportFlagIfNeeded(
+  env: Env,
+  mirrorEvents: MirrorEvent[],
+  knownMemory?: MemoryMap
+): Promise<void> {
+  const mem = knownMemory || (await getMemory(env));
+  if (mem.monthly_report_ready === 'TRUE') {
+    await setMemoryValue(env, 'monthly_report_ready', 'FALSE');
+    mem.monthly_report_ready = 'FALSE';
+    mirrorEvents.push({ type: 'set_memory', key: 'monthly_report_ready', value: 'FALSE' });
+  }
+}
+
 export async function apiGetHomeBootstrap(
   env: Env,
   ctx: ExecutionContext,
@@ -511,7 +524,8 @@ export async function apiGetHomeBootstrap(
       workBoundary.todayEvents,
       uncompletedTasks,
       todayStr,
-      now
+      now,
+      memory.monthly_report_ready === 'TRUE'
     );
     stateDirty = true;
   }
@@ -604,6 +618,9 @@ export async function apiStartAction(
   ]);
 
   const mirrorEvents: MirrorEvent[] = [];
+  if (fastState.dailyBriefing) {
+    await consumeMonthlyReportFlagIfNeeded(env, mirrorEvents, memory);
+  }
 
   if (session.isSleepCard) {
     const logEntry: LogEntry = {
@@ -784,11 +801,13 @@ export async function apiDismissCardToday(
   if (cardId) {
     const cleanTitle = cardTitle && String(cardTitle).trim() ? String(cardTitle).trim() : '';
     fastState.dismissedToday[String(cardId)] = cleanTitle || true;
+    const mirrorEvents: MirrorEvent[] = [{ type: 'sync_snapshot' }];
     if (cardId === '__briefing__' && fastState.dailyBriefing) {
       fastState.dailyBriefing.dismissed = true;
+      await consumeMonthlyReportFlagIfNeeded(env, mirrorEvents);
     }
     await saveFastState(env, fastState);
-    ctx.waitUntil(mirrorToSheets(env, [{ type: 'sync_snapshot' }]));
+    ctx.waitUntil(mirrorToSheets(env, mirrorEvents));
   }
 
   const workBoundary = await getWorkModeAndBoundary(env, now);
@@ -858,6 +877,7 @@ export async function apiFlushOutboxBatch(
   const addedChatMessages: Array<ReturnType<typeof buildChatLogEntryObject>> = [];
   const mirrorEvents: MirrorEvent[] = [];
   let needAiDeckForActive = false;
+  let briefingDismissedInBatch = false;
 
   for (let i = 0; i < operations.length; i++) {
     const op = operations[i] || {};
@@ -880,6 +900,7 @@ export async function apiFlushOutboxBatch(
           fastState.activeSession = session;
           if (fastState.dailyBriefing) {
             fastState.dailyBriefing.dismissed = true;
+            briefingDismissedInBatch = true;
           }
           if (session.isSleepCard) {
             const logEntry: LogEntry = {
@@ -923,6 +944,7 @@ export async function apiFlushOutboxBatch(
           fastState.dismissedToday[cid] = cleanTitle || true;
           if (cid === '__briefing__' && fastState.dailyBriefing) {
             fastState.dailyBriefing.dismissed = true;
+            briefingDismissedInBatch = true;
           }
         }
         if (opId) await markOpProcessed(env, opId);
@@ -964,6 +986,10 @@ export async function apiFlushOutboxBatch(
         error: opErr instanceof Error ? opErr.message : String(opErr)
       });
     }
+  }
+
+  if (briefingDismissedInBatch) {
+    await consumeMonthlyReportFlagIfNeeded(env, mirrorEvents, memory);
   }
 
   const latestMemory = await getMemory(env);

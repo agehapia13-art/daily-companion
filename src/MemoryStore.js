@@ -509,9 +509,6 @@ function getSpreadsheetContext(queryText, todayLogsText, simulatedNowDate) {
   if (memory.weekly_summary) {
     context += `【直近1〜2週間の生活・活動サマリー】: ${memory.weekly_summary}\n`;
   }
-  if (memory.monthly_report_ready === 'TRUE') {
-    context += `【月報通知フラグ】: TRUE\n`;
-  }
   if (memory.cycle_stamps && memory.cycle_stamps.trim() !== '') {
     context += `【活動・メンテナンス最終記録（cycle_stamps）】:\n${memory.cycle_stamps.trim()}\n`;
   }

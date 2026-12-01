@@ -157,7 +157,8 @@ function apiGetHomeBootstrap(authKey, options) {
       workBoundary.workMode,
       workBoundary.todayEvents,
       uncompletedTasks,
-      todayStr
+      todayStr,
+      memory.monthly_report_ready === 'TRUE'
     );
     stateDirty = true;
   }
@@ -243,11 +244,14 @@ function apiStartAction(authKey, cardPayload) {
   };
 
   fastState.activeSession = session;
+  const memory = getMemory();
   if (fastState.dailyBriefing) {
     fastState.dailyBriefing.dismissed = true;
+    if (memory.monthly_report_ready === 'TRUE') {
+      setMemoryValue('monthly_report_ready', 'FALSE');
+    }
   }
 
-  const memory = getMemory();
   const workBoundary = getWorkModeAndBoundary(now, memory.profile);
 
   if (session.isSleepCard) {
@@ -532,6 +536,9 @@ function apiFlushOutboxBatch(authKey, operations) {
           fastState.activeSession = session;
           if (fastState.dailyBriefing) {
             fastState.dailyBriefing.dismissed = true;
+            if (getMemory().monthly_report_ready === 'TRUE') {
+              setMemoryValue('monthly_report_ready', 'FALSE');
+            }
           }
           if (session.isSleepCard) {
             try {
@@ -722,6 +729,9 @@ function apiDismissCardToday(authKey, cardId, cardTitle) {
     fastState.dismissedToday[String(cardId)] = cleanTitle || true;
     if (cardId === '__briefing__' && fastState.dailyBriefing) {
       fastState.dailyBriefing.dismissed = true;
+      if (getMemory().monthly_report_ready === 'TRUE') {
+        setMemoryValue('monthly_report_ready', 'FALSE');
+      }
     }
     saveFastState(fastState, true);
   }
@@ -1282,7 +1292,8 @@ function buildDailyBriefingText() {
     workBoundary.workMode,
     workBoundary.todayEvents,
     getTasks('未完了'),
-    todayStr
+    todayStr,
+    memory.monthly_report_ready === 'TRUE'
   );
   return `[${b.kicker}]\n` + b.lines.join('\n');
 }

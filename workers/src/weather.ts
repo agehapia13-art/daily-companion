@@ -261,14 +261,16 @@ export function refreshBriefingWeatherLine(
   }
   const lines = fastState.dailyBriefing.lines;
   const pressureTxt = pressureAlert === 'TRUE' ? '⚠️ 気圧急降下注意' : '気圧は安定';
-  if (lines.length > 0 && /気圧/.test(lines[0])) {
-    lines[0] = lines[0].replace(/^[^·]+·/, `${pressureTxt} ·`);
+  const pressureIdx = lines.findIndex((l) => /気圧/.test(l));
+  if (pressureIdx !== -1) {
+    lines[pressureIdx] = lines[pressureIdx].replace(/^[^·]+·/, `${pressureTxt} ·`);
   }
   const weatherShort = formatWeatherLineForHome(weatherInfo, pressureAlert, workMode);
   const wIdx = lines.findIndex((l) => /磯子|渋谷|晴れ|曇り|雨|雪/.test(l));
+  const coreLineCount = lines.filter((l) => !/先月の振り返りまとめ|D1容量/.test(l)).length;
   if (wIdx !== -1) {
     lines[wIdx] = weatherShort;
-  } else if (lines.length < 3) {
+  } else if (coreLineCount < 3) {
     lines.push(weatherShort);
   }
 }

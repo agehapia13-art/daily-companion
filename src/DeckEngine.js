@@ -258,7 +258,7 @@ function generateAiDeck(opts) {
     `【生成理由】: ${o.reason || 'auto'}`,
     `【時間軸】:\n${targetTimeContext}`,
     `【勤務モード】: ${workMode}（commute=出社, remote=在宅リモート, holiday=休日）`,
-    anchorPrompts.length > 0 ? `【現在時間帯の生活・勤務アンカー（状況に合う順で cards に配置可）】: ${anchorPrompts.join(' / ')}` : '',
+    anchorPrompts.length > 0 ? `【システム管理済みカード（重複生成不要）】: ${anchorPrompts.join(' / ')}` : '',
     `【次の予定境界】: ${boundaryInfo ? boundaryInfo.summaryText : 'なし'}`,
     `【本日の予定】: ${todayEvents && todayEvents.length > 0 ? todayEvents.join(' / ') : '登録なし'}`,
     `【天気・気圧】: ${memory.weather_info || '情報なし'} / 気圧急降下: ${memory.pressure_alert === 'TRUE' ? 'TRUE（注意）' : 'FALSE'}`,

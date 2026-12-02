@@ -331,15 +331,12 @@ function buildRoutineAnchorCards(workMode, now, fastState) {
     });
   }
 
-  const rawAiCards = (fastState.aiDeck && Array.isArray(fastState.aiDeck.cards)) ? fastState.aiDeck.cards : [];
-  const hasAiAnchor = (id) => rawAiCards.some(c => c && c.id === id);
-
-  // 2.5 夕方以降の生活アンカー（AIが既に配置していればAIの順番を尊重、未配置時のみ補完）
+  // 2.5 夕方以降の生活アンカー（17:00以降、未完了・未非表示なら生成）
   if (minsOfDay >= 17 * 60) {
-    if (avail('anchor_dinner') && !hasAiAnchor('anchor_dinner')) {
+    if (avail('anchor_dinner')) {
       cards.push({ id: 'anchor_dinner', icon: 'utensils', title: '夕食', sub: '一息ついてしっかり食べる', mins: 45, isAnchor: true });
     }
-    if (avail('anchor_bath') && !hasAiAnchor('anchor_bath')) {
+    if (avail('anchor_bath')) {
       cards.push({ id: 'anchor_bath', icon: 'droplet', title: '入浴・スキンケア', sub: '湯船からスキンケアまで一式', mins: 60, isAnchor: true });
     }
   }

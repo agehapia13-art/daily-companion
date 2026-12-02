@@ -363,15 +363,12 @@ export function buildRoutineAnchorCards(workMode: WorkMode, now: Date, fastState
     });
   }
 
-  const rawAiCards = (fastState.aiDeck && Array.isArray(fastState.aiDeck.cards)) ? fastState.aiDeck.cards : [];
-  const hasAiAnchor = (id: string) => rawAiCards.some(c => c && c.id === id);
-
-  // 2.5 夕方以降の生活アンカー（AIが既に配置していればAIの順番を尊重、未配置時のみ補完）
+  // 2.5 夕方以降の生活アンカー（17:00以降、未完了・未非表示なら生成）
   if (minsOfDay >= 17 * 60) {
-    if (avail('anchor_dinner') && !hasAiAnchor('anchor_dinner')) {
+    if (avail('anchor_dinner')) {
       cards.push({ id: 'anchor_dinner', icon: 'utensils', title: '夕食', sub: '一息ついてしっかり食べる', mins: 45, linkedType: 'none', linkedId: '', isAnchor: true });
     }
-    if (avail('anchor_bath') && !hasAiAnchor('anchor_bath')) {
+    if (avail('anchor_bath')) {
       cards.push({ id: 'anchor_bath', icon: 'droplet', title: '入浴・スキンケア', sub: '湯船からスキンケアまで一式', mins: 60, linkedType: 'none', linkedId: '', isAnchor: true });
     }
   }
@@ -607,7 +604,7 @@ export async function generateAiDeck(
     `【生成理由】: ${opts.reason || 'auto'}`,
     `【時間軸】:\n${targetTimeContext}`,
     `【勤務モード】: ${workMode}（commute=出社, remote=在宅リモート, holiday=休日）`,
-    anchorPrompts.length > 0 ? `【現在時間帯の生活・勤務アンカー（状況に合う順で cards に配置可）】: ${anchorPrompts.join(' / ')}` : '',
+    anchorPrompts.length > 0 ? `【システム管理済みカード（重複生成不要）】: ${anchorPrompts.join(' / ')}` : '',
     `【次の予定境界】: ${boundaryInfo ? boundaryInfo.summaryText : 'なし'}`,
     `【本日の予定】: ${todayEvents.length > 0 ? todayEvents.join(' / ') : '登録なし'}`,
     `【天気・気圧】: ${memory.weather_info || '情報なし'} / 気圧急降下: ${memory.pressure_alert === 'TRUE' ? 'TRUE（注意）' : 'FALSE'}`,

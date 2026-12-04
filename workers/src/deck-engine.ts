@@ -35,7 +35,7 @@ const DECK_RESPONSE_SCHEMA = {
       items: {
         type: 'OBJECT',
         properties: {
-          id: { type: 'STRING', description: '一意のID（タスク/ストック連動時は対象IDまたは短い英数字ID）' },
+          id: { type: 'STRING', description: '一意のID（タスク: T_... / ストック: INPUT_... / 習慣: HABIT_<項目名>、その他は短い英数字ID）' },
           title: { type: 'STRING', description: 'カードの短いタイトル（18文字以内目安）' },
           sub: { type: 'STRING', description: '着手摩擦を下げる短い補足1行（24文字以内目安）' },
           mins: { type: 'INTEGER', description: '見込み所要時間（分）' },
@@ -49,7 +49,7 @@ const DECK_RESPONSE_SCHEMA = {
           },
           linkedType: { type: 'STRING', enum: ['none', 'task', 'stock', 'habit'] },
           linkedId: { type: 'STRING', description: 'taskId / stockタイトル / habit項目名（なければ空文字）' },
-          cycleStampLabel: { type: 'STRING', description: '完了時に更新すべき cycle_stamps 項目名（なければ空文字）' },
+          cycleStampLabel: { type: 'STRING', description: '完了時に更新すべき cycle_stamps 項目名（habitカード時は必ず指定、該当なければ空文字）' },
           isTriage: { type: 'BOOLEAN', description: '引き算（荷下ろし）提案カードなら true' },
           rightLabel: { type: 'STRING', description: 'isTriage=true 時のみ短いラベル（例: 引き算）' },
           triageTaskIds: {
@@ -93,9 +93,10 @@ function getDefaultPromptDeck(): string {
 1. 固定的な枠割り当て（「1番目は必ずタスク」等）は行わず、その瞬間の心身コンディション・残り可処分時間・天候・直近の文脈から最も自然で適した順に 6〜9件 を並べる。
 2. 別添の【システム管理済みカード（重複生成不要）】および現在時刻に固定された勤務ブロックと重複するカードは生成しない。
 3. ユーザーの生活リズム・身体ケア・余白の行動・担当外家事などの前提条件は、必ず【プロファイル (profile)】と【生活習慣メモリー (lifestyle_habits)】、および【当日の予定】を文脈として照合した上で提案する（特定習慣に依存する固定ルールは置かず、その日の予定と流れに柔軟に合わせる）。
-4. 全5領域のバランスと「ありたい姿」：
-   - 実務・生活課題（tasks）、創造・専門スキル（skill_options / 制作・創作）、文化・娯楽インプット（input_stock / 読書・ゲーム等）、身体・回復（運動・ケア・散歩）、社会・対人（家族との団らん・連絡・お出かけ）から、ご無沙汰（cycle_stamps 経過日数）や本日期限・優先指定を加味してバランスよく織り交ぜる。
-   - 未完了タスクだけに偏らせず、非タスク行動（生活リズム、ストック作品、身体ケア、創作/スキル、対人）を自然に含める。
+4. 全5領域のバランスと「ありたい姿」（Habits優先・Stock従属）：
+   - 実務・生活課題（tasks）、創造・専門スキル（skill_options / 制作・創作）、文化・娯楽インプット（読書・鑑賞・音楽・ゲーム等）、身体・回復（運動・ケア・散歩）、社会・対人（家族との団らん・連絡・お出かけ）からバランスよく織り交ぜる。
+   - 非タスク領域（身体ケア・創作/スキル・文化インプット等）は、まず【活動・メンテナンス記録 (cycle_stamps / Habits)】の経過日数（ご無沙汰・未着手）と現在の時間帯・体調に合うものを \`linkedType: "habit"\`（\`id: "HABIT_<項目名>"\`, \`linkedId: "<項目名>"\`, \`cycleStampLabel: "<項目名>"\`）として優先的に提案し、未完了タスクだけに偏らせない。
+   - 【インプットストック (input_stock)】は Habits の下位・具体例プールとして扱い、Habits より優先して独立枠で出さない。対応する習慣領域が直近（当日〜前日等）で実施済みのストックは見送り、提案対象となる習慣領域に対応する未消化ストックがある場合は、その Habit カードの \`sub\` に作品名等を具体例として添えるか、Habit 候補が十分に並んだ後の補足にとどめる。
    - タスクの \`due_date\` と \`remind_context\`・直近ログを照合し、「単なる期限（前倒し可）」と「特定の日や特定の条件・環境で実施すると決めたタスク（その当日や条件・環境が整うまで提案しない）」を見分けて編成する。
    - 本業勤務中の時間帯は私生活タスクや余暇の無理な提案を抑え、休憩・退勤後の見通しに合わせる。
 5. 引き算カード（isTriage: true）：
@@ -212,7 +213,12 @@ function parseCycleStamps(rawStamps: string, now: Date): HabitSnapshotItem[] {
 
 function formatCycleStampsWithElapsed(habits: HabitSnapshotItem[], rawFallback: string): string {
   if (habits.length === 0) return rawFallback.trim();
-  return habits.map(h => `${h.label}: ${h.date || '未着手'} (${h.elapsed})`).join('\n');
+  return habits
+    .map(
+      (h) =>
+        `- [${h.id}] ${h.label} (${h.estimatedMins || 20}分) | 最終: ${h.date || '未着手'} (${h.elapsed})${h.stampedToday ? ' | 本日実施済' : ''}`
+    )
+    .join('\n');
 }
 
 export function formatUncompletedTasksForContext(uncompletedTasks: TaskSnapshotItem[], todayStr: string): string {
@@ -269,7 +275,23 @@ function buildFallbackAiDeck(
       triageTaskIds: []
     });
   }
-  for (let j = 0; j < Math.min(2, (pendingInput || []).length); j++) {
+  const availableHabits = (habits || []).filter(h => !h.stampedToday);
+  for (let k = 0; k < Math.min(3, availableHabits.length); k++) {
+    const h = availableHabits[k];
+    cards.push({
+      id: h.id,
+      title: h.label,
+      sub: `${h.elapsed} · リズムを整える`,
+      mins: h.estimatedMins || 20,
+      icon: /運動|散歩/.test(h.label) ? 'wind' : (/ピアノ|ギター|音楽|DTM/.test(h.label) ? 'music' : 'sparkles'),
+      linkedType: 'habit',
+      linkedId: h.label,
+      cycleStampLabel: h.label,
+      isTriage: false,
+      triageTaskIds: []
+    });
+  }
+  for (let j = 0; j < Math.min(1, (pendingInput || []).length); j++) {
     const s = pendingInput[j];
     cards.push({
       id: `INPUT_${s.rowIndex}`,
@@ -280,22 +302,6 @@ function buildFallbackAiDeck(
       linkedType: 'stock',
       linkedId: s.title,
       cycleStampLabel: '',
-      isTriage: false,
-      triageTaskIds: []
-    });
-  }
-  for (let k = 0; k < Math.min(2, (habits || []).length); k++) {
-    const h = habits[k];
-    if (h.stampedToday) continue;
-    cards.push({
-      id: h.id,
-      title: h.label,
-      sub: `${h.elapsed} · リズムを整える`,
-      mins: h.estimatedMins || 20,
-      icon: /運動|散歩/.test(h.label) ? 'wind' : (/ピアノ|ギター|音楽|DTM/.test(h.label) ? 'music' : 'sparkles'),
-      linkedType: 'habit',
-      linkedId: h.label,
-      cycleStampLabel: h.label,
       isTriage: false,
       triageTaskIds: []
     });
@@ -609,9 +615,9 @@ export async function generateAiDeck(
     `【本日の予定】: ${todayEvents.length > 0 ? todayEvents.join(' / ') : '登録なし'}`,
     `【天気・気圧】: ${memory.weather_info || '情報なし'} / 気圧急降下: ${memory.pressure_alert === 'TRUE' ? 'TRUE（注意）' : 'FALSE'}`,
     `【直前完了】: ${fastState && fastState.lastAction ? `${fastState.lastAction.title} (${fastState.lastAction.completedAt})` : 'なし'}`,
-    `【活動・メンテナンス記録 (cycle_stamps)】:\n${stampsFormatted || 'なし'}`,
+    `【活動・メンテナンス記録 (cycle_stamps / Habits・優先候補)】:\n${stampsFormatted || 'なし'}`,
     `【未完了タスク】:\n${formatUncompletedTasksForContext(uncompletedTasks, todayStr)}`,
-    `【インプットストック(未消化)】:\n${pendingInput.map(i => `[INPUT_${i.rowIndex}][${i.type}] ${i.title} (${i.estimatedMins}分)${i.memo ? ' - ' + i.memo : ''}`).join(' / ') || 'なし'}`,
+    `【インプットストック (未消化・対応Habitの具体例/補足)】:\n${pendingInput.map(i => `[INPUT_${i.rowIndex}][${i.type}] ${i.title} (${i.estimatedMins}分)${i.memo ? ' - ' + i.memo : ''}`).join(' / ') || 'なし'}`,
     `【直近メモリ (rolling_memory)】:\n${String(memory.rolling_memory || '').slice(-1500) || 'なし'}`,
     opts.todayLogsText ? `【本日のログ要約】:\n${opts.todayLogsText.slice(-1000)}` : '',
     excludeList.length > 0 ? `【除外・既出（本日完了/非表示/重複回避対象）】: ${excludeList.join(', ')}` : ''
@@ -665,17 +671,40 @@ export async function generateAiDeck(
       low_cards?: Array<Record<string, unknown>>;
     };
 
+    const habitByKey: Record<string, HabitSnapshotItem> = {};
+    for (const h of habits) {
+      habitByKey[h.id] = h;
+      habitByKey[h.label] = h;
+    }
+
     const sanitizeCard = (c: Record<string, unknown>, idx: number, isLow: boolean): DeckCard => {
       const isTriage = Boolean(c.isTriage);
+      let id = String(c.id || `${isLow ? 'low_' : 'ai_'}${Date.now()}_${idx}`);
+      const linkedType = String(c.linkedType || 'none');
+      let linkedId = String(c.linkedId || '');
+      let cycleStampLabel = String(c.cycleStampLabel || '');
+      if (linkedType === 'habit') {
+        const matchedHabit =
+          habitByKey[id] ||
+          habitByKey[linkedId] ||
+          habitByKey[id.replace(/^HABIT_/, '')];
+        if (matchedHabit) {
+          id = matchedHabit.id;
+          linkedId = matchedHabit.label;
+          if (!cycleStampLabel) {
+            cycleStampLabel = matchedHabit.label;
+          }
+        }
+      }
       return {
-        id: String(c.id || `${isLow ? 'low_' : 'ai_'}${Date.now()}_${idx}`),
+        id,
         title: String(c.title || '').trim(),
         sub: String(c.sub || '').trim(),
         mins: parsePositiveEstimatedMins(c.mins) || (isLow ? 5 : 20),
         icon: String(c.icon || 'compass'),
-        linkedType: String(c.linkedType || 'none'),
-        linkedId: String(c.linkedId || ''),
-        cycleStampLabel: String(c.cycleStampLabel || ''),
+        linkedType,
+        linkedId,
+        cycleStampLabel,
         isTriage,
         rightLabel: isTriage ? String(c.rightLabel || '引き算') : '',
         triageTaskIds: Array.isArray(c.triageTaskIds) ? c.triageTaskIds.map(String) : []

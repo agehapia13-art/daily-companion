@@ -33,6 +33,7 @@ import {
   formatJstDateTime,
   formatJstYmd,
   getJstClock,
+  getLogicalDayKey,
   jsonResponse,
   parseCycleStampItems,
   toJstDate
@@ -1374,8 +1375,20 @@ export async function handleChatStream(
           const rawStampUpdates = String(aiResult.memory_updates.cycle_stamps_updates);
           const updatedStamps = await updateCycleStampsSafely(env, [rawStampUpdates]);
           if (updatedStamps.length > 0) {
+            const logicalDayKey = getLogicalDayKey(now);
             for (const entry of updatedStamps) {
               executedNotices.push(`📌 周期スタンプ更新: ${entry}`);
+              const colonIdx = entry.indexOf(':');
+              if (colonIdx > 0) {
+                const label = entry.slice(0, colonIdx).trim();
+                const dateVal = entry.slice(colonIdx + 1).trim();
+                if (label && (dateVal === logicalDayKey || dateVal === todayYmd)) {
+                  chatCompletedIds.push(`HABIT_${label}`, label);
+                  if (!deckNeedsRefresh) {
+                    deckNeedsRefresh = 'check_low_cards';
+                  }
+                }
+              }
             }
             const refreshedMemory = await getMemory(env);
             if (refreshedMemory.cycle_stamps !== undefined) {

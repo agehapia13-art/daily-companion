@@ -1,6 +1,6 @@
 # 📐 Companion Cockpit (Daily Companion v2) — システム全体設計仕様書
 
-> **最終更新**: 2026-12-02 19:52 JST
+> **最終更新**: 2026-12-04 21:43 JST
 
 本仕様書は、[GRAND_DESIGN.md](GRAND_DESIGN.md) の思想に基づき構築する **マイコックピット（Companion Cockpit v2 / 旧称: 生活伴走システム）** の全体像・アーキテクチャ・画面仕様・データモデル・API・AI稼働設計・外部連携・運用仕様を定義する。PWA アプリ名（`manifest.json`）・`<title>`・プロンプト内の自称は **「マイコックピット」**（コックピット計器モチーフのベクターアイコン）に統一する。
 
@@ -290,6 +290,7 @@ Sheer Frosted Glass・リアルタイム `<canvas>` Fluid Mist 背景・ライ�
 - **入力コンテキスト**: 現在日時、勤務モード、次の境界までの可処分時間、直前行動と経過時間 $\Delta t$、直近ログ、`weather_info` / `pressure_alert`、未完了 `tasks`、未消化 `input_stock`、`cycle_stamps`（経過日数）、`ideal_self`、`lifestyle_habits`、`skill_options`、`rolling_memory`、`completedToday` / `dismissedToday`。
 - **選定原則（[GRAND_DESIGN.md](GRAND_DESIGN.md) 準拠）**:
   - 心身・時間・場所フィルタを最優先とし、余力がある時に `ideal_self`（ありたい姿）と全5領域のバランス・疎遠度合いを考慮して、今この瞬間に適した候補を優先度順に **通常 `cards` 6〜9件** と **低負荷 `lowCards` 3〜5件** 同時生成する。
+  - 非タスク領域（身体ケア・創作/スキル・文化インプット等）は **`cycle_stamps`（Habits、`HABIT_<項目名>`）を優先候補** とし、`input_stock` は Habits の下位・具体例プールとして扱う（対応する習慣領域が当日〜前日等の直近実施済みなら見送り、該当する習慣カードを提示する場合は `sub` に作品名等の具体例を添えるか Habit 候補の後の補足にとどめる）。
   - 本業勤務中・就寝移行時は私生活タスクや余暇の無理な提案を混ぜない。
 - **引き算カード（Triage）の生成と実行**:
   - 残余時間に対して当日タスクが超過している、または `pressure_alert === 'TRUE'` や直近ログに疲労・低調サインがある場合、AI がデッキ先頭候補として `isTriage: true` カード（例：「今夜は1件だけに絞る」、残すタスクと明日に回す `triageTaskIds` を内包）を組み込む。
@@ -424,3 +425,4 @@ GAS の時間主導トリガーは以下の3本とし、論理日境界は従来
 - **2026-11-29 14:44**: Workers チャットにおける Google Docs/Drive プロジェクト連携（`project_actions` ＆ `task_actions` の `project_name` 解決）を実装（`workers/src/drive-project.ts` 新設、`workers/src/db.ts`, `workers/src/chat.ts` 更新）。OAuth 同意画面の本番公開と `privacy.html` 追加も実施。
 - **2026-12-01 20:00**: `2026-12-01 10:41〜19:16` チャット毎に月報完成が繰り返し報告される不具合を修正。①Chat 動的コンテキスト（`workers/src/chat.ts`, `src/CompanionChat.js`, `src/MemoryStore.js`）および `src/Prompts.js` から月報通知を削除。②Home デイリーブリーフィング（`buildDailyBriefingObj`）へ月報完成通知を集約し、ブリーフィング確認（閉じる／行動開始）時に `monthly_report_ready` を `'FALSE'` へ消費＋シートミラーする仕組みを実装（`workers/src/api-core.ts`, `workers/src/deck-engine.ts`, `workers/src/weather.ts`, `src/Api.js`, `src/DeckEngine.js`, `src/Batch.js`）。あわせて D1・スプレッドシートの `monthly_report_ready` を `'FALSE'` へ修復し、スプレッドシート側 `prompt_core` を同期。
 - **2026-12-01 22:47**: タイマーの時刻調整中やフォーム入力中にバックグラウンド同期（`flushOutbox` / 自動 `syncFromServer`）が完了すると `innerHTML` 全置換により入力中状態・ピッカーが強制解除される不具合を修正。`web/js/state-api.js` に編集中・調整中判定（`isUserEditingRenderTarget`）と再描画保留（`requestSyncRender` / `state.deferredRender`）を導入し、`web/js/home-view.js` / `web/js/chat-lists-view.js` の明示操作後・タブ切替後の再描画で保留を消化するよう対応（`dc-pwa-v53`）。
+- **2026-12-04 21:43**: Home デッキ編成で `input_stock` が `cycle_stamps`（Habits）より優先されがちな問題を修正。①`prompt_deck`（コードデフォルト・D1・スプレッドシート）第4項に「Habits 優先・Stock 従属（直近実施済み領域のストック見送り＋対応 Habit の `sub` への具体例添え）」原則を明記。②`workers/src/deck-engine.ts` / `src/DeckEngine.js` の `cycle_stamps` コンテキストへ `HABIT_<項目名>` ID・目安時間・本日実施済フラグを付与し、`sanitizeCard` の `cycleStampLabel` 自動補完およびフォールバック順（`tasks → habits → stock`）を修正。③`workers/src/chat.ts` で Chat 経由の `cycle_stamps` 当日更新時に `HABIT_<項目名>` を `completedToday` 除外へ同期。あわせて D1 `input_stock` `id=2` の破損ステータス（`'[["完"'`）を `'完'` へ修復。

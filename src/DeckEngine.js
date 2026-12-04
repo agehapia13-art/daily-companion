@@ -13,7 +13,7 @@ const DECK_RESPONSE_SCHEMA = {
       items: {
         type: 'OBJECT',
         properties: {
-          id: { type: 'STRING', description: '一意のID（タスク/ストック連動時は対象IDまたは短い英数字ID）' },
+          id: { type: 'STRING', description: '一意のID（タスク: T_... / ストック: INPUT_... / 習慣: HABIT_<項目名>、その他は短い英数字ID）' },
           title: { type: 'STRING', description: 'カードの短いタイトル（18文字以内目安）' },
           sub: { type: 'STRING', description: '着手摩擦を下げる短い補足1行（24文字以内目安）' },
           mins: { type: 'INTEGER', description: '見込み所要時間（分）' },
@@ -23,7 +23,7 @@ const DECK_RESPONSE_SCHEMA = {
           },
           linkedType: { type: 'STRING', enum: ['none', 'task', 'stock', 'habit'] },
           linkedId: { type: 'STRING', description: 'taskId / stockタイトル / habit項目名（なければ空文字）' },
-          cycleStampLabel: { type: 'STRING', description: '完了時に更新すべき cycle_stamps 項目名（なければ空文字）' },
+          cycleStampLabel: { type: 'STRING', description: '完了時に更新すべき cycle_stamps 項目名（habitカード時は必ず指定、該当なければ空文字）' },
           isTriage: { type: 'BOOLEAN', description: '引き算（荷下ろし）提案カードなら true' },
           rightLabel: { type: 'STRING', description: 'isTriage=true 時のみ短いラベル（例: 引き算）' },
           triageTaskIds: {
@@ -131,24 +131,9 @@ function buildFallbackAiDeck_(uncompletedTasks, pendingInput, habits, todayStr) 
       triageTaskIds: []
     });
   }
-  for (let j = 0; j < Math.min(2, (pendingInput || []).length); j++) {
-    const s = pendingInput[j];
-    cards.push({
-      id: 'INPUT_' + s.rowIndex,
-      title: s.title,
-      sub: `${s.type || 'ストック'} · 少しずつ消化`,
-      mins: s.estimatedMins || 20,
-      icon: s.type === '音楽' ? 'music' : 'book',
-      linkedType: 'stock',
-      linkedId: s.title,
-      cycleStampLabel: '',
-      isTriage: false,
-      triageTaskIds: []
-    });
-  }
-  for (let k = 0; k < Math.min(2, (habits || []).length); k++) {
-    const h = habits[k];
-    if (h.stampedToday) continue;
+  const availableHabits = (habits || []).filter(h => !h.stampedToday);
+  for (let k = 0; k < Math.min(3, availableHabits.length); k++) {
+    const h = availableHabits[k];
     const hLabel = h.label || h.title || '';
     cards.push({
       id: h.id,
@@ -159,6 +144,21 @@ function buildFallbackAiDeck_(uncompletedTasks, pendingInput, habits, todayStr) 
       linkedType: 'habit',
       linkedId: hLabel,
       cycleStampLabel: hLabel,
+      isTriage: false,
+      triageTaskIds: []
+    });
+  }
+  for (let j = 0; j < Math.min(1, (pendingInput || []).length); j++) {
+    const s = pendingInput[j];
+    cards.push({
+      id: 'INPUT_' + s.rowIndex,
+      title: s.title,
+      sub: `${s.type || 'ストック'} · 少しずつ消化`,
+      mins: s.estimatedMins || 20,
+      icon: s.type === '音楽' ? 'music' : 'book',
+      linkedType: 'stock',
+      linkedId: s.title,
+      cycleStampLabel: '',
       isTriage: false,
       triageTaskIds: []
     });
@@ -241,7 +241,10 @@ function generateAiDeck(opts) {
   const excludeList = (o.excludeTitles || []).concat(completedKeys, dismissedKeys);
 
   const todayLogs = getCondensedTodayLogs('', todayStr);
-  const stampsFormatted = formatCycleStampsWithElapsed_(memory.cycle_stamps || '', now);
+  const habitsList = (listSnap && Array.isArray(listSnap.habits)) ? listSnap.habits : [];
+  const stampsFormatted = habitsList.length > 0
+    ? habitsList.map(h => `- [${h.id}] ${h.label} (${h.estimatedMins || 20}分) | 最終: ${h.date || '未着手'} (${h.elapsed})${h.stampedToday ? ' | 本日実施済' : ''}`).join('\n')
+    : formatCycleStampsWithElapsed_(memory.cycle_stamps || '', now);
 
   const anchorCards = (typeof buildRoutineAnchorCards === 'function')
     ? buildRoutineAnchorCards(workMode, anchorTargetTime, fastState)
@@ -263,9 +266,9 @@ function generateAiDeck(opts) {
     `【本日の予定】: ${todayEvents && todayEvents.length > 0 ? todayEvents.join(' / ') : '登録なし'}`,
     `【天気・気圧】: ${memory.weather_info || '情報なし'} / 気圧急降下: ${memory.pressure_alert === 'TRUE' ? 'TRUE（注意）' : 'FALSE'}`,
     `【直前完了】: ${fastState.lastAction ? `${fastState.lastAction.title} (${fastState.lastAction.completedAt})` : 'なし'}`,
-    `【活動・メンテナンス記録 (cycle_stamps)】:\n${stampsFormatted || 'なし'}`,
+    `【活動・メンテナンス記録 (cycle_stamps / Habits・優先候補)】:\n${stampsFormatted || 'なし'}`,
     `【未完了タスク】:\n${formatUncompletedTasksForContext(uncompletedTasks, now)}`,
-    `【インプットストック(未消化)】:\n${pendingInput.map(i => `[INPUT_${i.rowIndex}][${i.type}] ${i.title} (${i.estimatedMins}分)${i.memo ? ' - ' + i.memo : ''}`).join(' / ') || 'なし'}`,
+    `【インプットストック (未消化・対応Habitの具体例/補足)】:\n${pendingInput.map(i => `[INPUT_${i.rowIndex}][${i.type}] ${i.title} (${i.estimatedMins}分)${i.memo ? ' - ' + i.memo : ''}`).join(' / ') || 'なし'}`,
     `【直近メモリ (rolling_memory)】:\n${String(memory.rolling_memory || '').slice(-1500) || 'なし'}`,
     todayLogs ? `【本日のログ要約】:\n${todayLogs.slice(-1000)}` : '',
     excludeList.length > 0 ? `【除外・既出（本日完了/非表示/重複回避対象）】: ${excludeList.join(', ')}` : ''
@@ -305,19 +308,38 @@ function generateAiDeck(opts) {
       }
     }
     const parsed = JSON.parse(res.text);
-    const sanitizeCard = (c, idx, isLow) => ({
-      id: String(c.id || ((isLow ? 'low_' : 'ai_') + Date.now() + '_' + idx)),
-      title: String(c.title || '').trim(),
-      sub: String(c.sub || '').trim(),
-      mins: parsePositiveEstimatedMins_(c.mins) || (isLow ? 5 : 20),
-      icon: c.icon || 'compass',
-      linkedType: c.linkedType || 'none',
-      linkedId: String(c.linkedId || ''),
-      cycleStampLabel: String(c.cycleStampLabel || ''),
-      isTriage: Boolean(c.isTriage),
-      rightLabel: c.isTriage ? String(c.rightLabel || '引き算') : '',
-      triageTaskIds: Array.isArray(c.triageTaskIds) ? c.triageTaskIds.map(String) : []
+    const habitByKey = {};
+    habitsList.forEach(h => {
+      habitByKey[h.id] = h;
+      habitByKey[h.label] = h;
     });
+    const sanitizeCard = (c, idx, isLow) => {
+      let id = String(c.id || ((isLow ? 'low_' : 'ai_') + Date.now() + '_' + idx));
+      const linkedType = c.linkedType || 'none';
+      let linkedId = String(c.linkedId || '');
+      let cycleStampLabel = String(c.cycleStampLabel || '');
+      if (linkedType === 'habit') {
+        const matchedHabit = habitByKey[id] || habitByKey[linkedId] || habitByKey[id.replace(/^HABIT_/, '')];
+        if (matchedHabit) {
+          id = matchedHabit.id;
+          linkedId = matchedHabit.label;
+          if (!cycleStampLabel) cycleStampLabel = matchedHabit.label;
+        }
+      }
+      return {
+        id: id,
+        title: String(c.title || '').trim(),
+        sub: String(c.sub || '').trim(),
+        mins: parsePositiveEstimatedMins_(c.mins) || (isLow ? 5 : 20),
+        icon: c.icon || 'compass',
+        linkedType: linkedType,
+        linkedId: linkedId,
+        cycleStampLabel: cycleStampLabel,
+        isTriage: Boolean(c.isTriage),
+        rightLabel: c.isTriage ? String(c.rightLabel || '引き算') : '',
+        triageTaskIds: Array.isArray(c.triageTaskIds) ? c.triageTaskIds.map(String) : []
+      };
+    };
 
     const cards = Array.isArray(parsed.cards)
       ? parsed.cards.map((c, i) => sanitizeCard(c, i, false)).filter(c => c.title)

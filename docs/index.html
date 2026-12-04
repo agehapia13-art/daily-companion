@@ -1994,7 +1994,7 @@
           <button type="button" id="importSheetsBtn" onclick="runImportFromSheets()" class="settings-row-btn" style="width:100%;justify-content:center;padding:8px 10px;font-size:12px;">シートからD1へ取り込む</button>
         </div>
       </div>
-      <div id="appBuildVersion" style="margin-top:10px;text-align:center;font-size:11px;color:var(--text-muted);opacity:0.75;">Version: dc-pwa-v53</div>
+      <div id="appBuildVersion" style="margin-top:10px;text-align:center;font-size:11px;color:var(--text-muted);opacity:0.75;">Version: dc-pwa-v54</div>
     </div>
   </div>
 
@@ -2188,13 +2188,18 @@
         }
       }
 
+      var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      var timeoutId = controller ? setTimeout(function() { controller.abort(); }, 60000) : null;
+
       return fetch(baseUrl + '/chat/stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ authKey: state.authKey, payload: payload })
+        body: JSON.stringify({ authKey: state.authKey, payload: payload }),
+        signal: controller ? controller.signal : undefined
       })
         .then(function(r) {
           if (!r.ok) {
+            if (timeoutId) clearTimeout(timeoutId);
             return r.text().then(function(txt) {
               var errMsg = 'HTTPエラー: ' + r.status;
               try {
@@ -2205,6 +2210,7 @@
             });
           }
           if (!r.body || typeof r.body.getReader !== 'function') {
+            if (timeoutId) clearTimeout(timeoutId);
             throw new Error('ReadableStream がサポートされていません');
           }
           var reader = r.body.getReader();
@@ -2214,6 +2220,7 @@
           function pump() {
             return reader.read().then(function(result) {
               if (result.done) {
+                if (timeoutId) clearTimeout(timeoutId);
                 buffer += decoder.decode();
                 buffer = buffer.replace(/\r\n/g, '\n');
                 if (buffer.trim()) {
@@ -2240,7 +2247,9 @@
           return pump();
         })
         .catch(function(err) {
-          emitError(err);
+          if (timeoutId) clearTimeout(timeoutId);
+          var normErr = err && err.name === 'AbortError' ? new Error('通信がタイムアウトしました（60秒）') : err;
+          emitError(normErr);
         });
     }
 
@@ -3975,6 +3984,11 @@
     }
 
     function renderChat() {
+      var sendBtn = document.querySelector('#sharedComposer .send-circle');
+      if (sendBtn) {
+        sendBtn.disabled = Boolean(state.isSending);
+        sendBtn.style.opacity = state.isSending ? '0.45' : '';
+      }
       var list = document.getElementById('chatList');
       if (!list) return;
       if (state.messages.length === 0 && !state.isSending) {
@@ -4049,7 +4063,10 @@
         return parts.join('');
       }).join('');
 
-      if (state.isSending) {
+      var hasStreamDraft = state.messages.some(function(m) {
+        return m && String(m.id || '').indexOf('STREAM_') === 0;
+      });
+      if (state.isSending && !hasStreamDraft) {
         var statusHtml = state.sendingStatusText
           ? '<span class="thinking-status" style="margin-left:8px;font-size:12px;color:var(--text-sub,#64748b);">' + escapeHtml(state.sendingStatusText) + '</span>'
           : '';
@@ -4272,7 +4289,6 @@
             } else {
               streamMsgObj.aiText = accumulatedText;
             }
-            state.isSending = false;
             state.sendingStatusText = '';
             renderChat();
             scrollToChatBottom();

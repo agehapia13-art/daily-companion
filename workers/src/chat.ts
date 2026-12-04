@@ -756,6 +756,7 @@ function buildChatPayload(params: {
     ],
     generationConfig: {
       thinkingConfig: { thinkingLevel },
+      maxOutputTokens: 4096,
       responseMimeType: 'application/json',
       responseSchema: CHAT_RESPONSE_SCHEMA
     }

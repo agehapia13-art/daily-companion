@@ -161,7 +161,23 @@ const CHAT_RESPONSE_SCHEMA = {
       }
     }
   },
-  required: ['reaction_emoji', 'reply_mode', 'reply_text']
+  required: ['reaction_emoji', 'reply_mode', 'reply_text'],
+  propertyOrdering: [
+    'image_summary',
+    'need_web_search_query',
+    'need_calendar_range',
+    'state_changes',
+    'task_actions',
+    'project_actions',
+    'calendar_actions',
+    'shopping_actions',
+    'input_stock_actions',
+    'routine_actions',
+    'memory_updates',
+    'reaction_emoji',
+    'reply_mode',
+    'reply_text'
+  ]
 };
 
 /**

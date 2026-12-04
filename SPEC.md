@@ -1,6 +1,6 @@
 # 📐 Companion Cockpit (Daily Companion v2) — システム全体設計仕様書
 
-> **最終更新**: 2026-12-04 21:43 JST
+> **最終更新**: 2026-12-04 21:56 JST
 
 本仕様書は、[GRAND_DESIGN.md](GRAND_DESIGN.md) の思想に基づき構築する **マイコックピット（Companion Cockpit v2 / 旧称: 生活伴走システム）** の全体像・アーキテクチャ・画面仕様・データモデル・API・AI稼働設計・外部連携・運用仕様を定義する。PWA アプリ名（`manifest.json`）・`<title>`・プロンプト内の自称は **「マイコックピット」**（コックピット計器モチーフのベクターアイコン）に統一する。
 
@@ -426,3 +426,4 @@ GAS の時間主導トリガーは以下の3本とし、論理日境界は従来
 - **2026-12-01 20:00**: `2026-12-01 10:41〜19:16` チャット毎に月報完成が繰り返し報告される不具合を修正。①Chat 動的コンテキスト（`workers/src/chat.ts`, `src/CompanionChat.js`, `src/MemoryStore.js`）および `src/Prompts.js` から月報通知を削除。②Home デイリーブリーフィング（`buildDailyBriefingObj`）へ月報完成通知を集約し、ブリーフィング確認（閉じる／行動開始）時に `monthly_report_ready` を `'FALSE'` へ消費＋シートミラーする仕組みを実装（`workers/src/api-core.ts`, `workers/src/deck-engine.ts`, `workers/src/weather.ts`, `src/Api.js`, `src/DeckEngine.js`, `src/Batch.js`）。あわせて D1・スプレッドシートの `monthly_report_ready` を `'FALSE'` へ修復し、スプレッドシート側 `prompt_core` を同期。
 - **2026-12-01 22:47**: タイマーの時刻調整中やフォーム入力中にバックグラウンド同期（`flushOutbox` / 自動 `syncFromServer`）が完了すると `innerHTML` 全置換により入力中状態・ピッカーが強制解除される不具合を修正。`web/js/state-api.js` に編集中・調整中判定（`isUserEditingRenderTarget`）と再描画保留（`requestSyncRender` / `state.deferredRender`）を導入し、`web/js/home-view.js` / `web/js/chat-lists-view.js` の明示操作後・タブ切替後の再描画で保留を消化するよう対応（`dc-pwa-v53`）。
 - **2026-12-04 21:43**: Home デッキ編成で `input_stock` が `cycle_stamps`（Habits）より優先されがちな問題を修正。①`prompt_deck`（コードデフォルト・D1・スプレッドシート）第4項に「Habits 優先・Stock 従属（直近実施済み領域のストック見送り＋対応 Habit の `sub` への具体例添え）」原則を明記。②`workers/src/deck-engine.ts` / `src/DeckEngine.js` の `cycle_stamps` コンテキストへ `HABIT_<項目名>` ID・目安時間・本日実施済フラグを付与し、`sanitizeCard` の `cycleStampLabel` 自動補完およびフォールバック順（`tasks → habits → stock`）を修正。③`workers/src/chat.ts` で Chat 経由の `cycle_stamps` 当日更新時に `HABIT_<項目名>` を `completedToday` 除外へ同期。あわせて D1 `input_stock` `id=2` の破損ステータス（`'[["完"'`）を `'完'` へ修復。
+- **2026-12-04 21:56**: `2026-12-04 12:47 / 21:34` の Chat ツール呼び出し欠落・暴走および追撃送信による誤完了を修正。①`CHAT_RESPONSE_SCHEMA`（`workers/src/prompts.ts`, `src/Prompts.js`）のルートに `propertyOrdering` を追加して画像要約・アクション配列を先、返答本文（`reply_text`）を後に配置し、言い逃げを構造的に防止。②`workers/src/chat.ts` に `maxOutputTokens: 4096` 上限を追加し、`workers/src/db.ts`（`applyTaskActions` `add`）で `title || new_title` フォールバックを追加（`thinking_level: 'low'` は維持）。③`web/js/chat-lists-view.js` の SSE `onDelta` で `state.isSending = false` へ早期解除していたバグを修正して `onDone`/`onError` まで送信ロックを維持し、`web/js/state-api.js` の `sendChatStream` に 60秒タイムアウトを追加（`dc-pwa-v54`）。

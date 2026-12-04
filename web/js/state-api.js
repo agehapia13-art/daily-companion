@@ -178,13 +178,18 @@ function sendChatStream(payload, handlers) {
     }
   }
 
+  var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  var timeoutId = controller ? setTimeout(function() { controller.abort(); }, 60000) : null;
+
   return fetch(baseUrl + '/chat/stream', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ authKey: state.authKey, payload: payload })
+    body: JSON.stringify({ authKey: state.authKey, payload: payload }),
+    signal: controller ? controller.signal : undefined
   })
     .then(function(r) {
       if (!r.ok) {
+        if (timeoutId) clearTimeout(timeoutId);
         return r.text().then(function(txt) {
           var errMsg = 'HTTPエラー: ' + r.status;
           try {
@@ -195,6 +200,7 @@ function sendChatStream(payload, handlers) {
         });
       }
       if (!r.body || typeof r.body.getReader !== 'function') {
+        if (timeoutId) clearTimeout(timeoutId);
         throw new Error('ReadableStream がサポートされていません');
       }
       var reader = r.body.getReader();
@@ -204,6 +210,7 @@ function sendChatStream(payload, handlers) {
       function pump() {
         return reader.read().then(function(result) {
           if (result.done) {
+            if (timeoutId) clearTimeout(timeoutId);
             buffer += decoder.decode();
             buffer = buffer.replace(/\r\n/g, '\n');
             if (buffer.trim()) {
@@ -230,7 +237,9 @@ function sendChatStream(payload, handlers) {
       return pump();
     })
     .catch(function(err) {
-      emitError(err);
+      if (timeoutId) clearTimeout(timeoutId);
+      var normErr = err && err.name === 'AbortError' ? new Error('通信がタイムアウトしました（60秒）') : err;
+      emitError(normErr);
     });
 }
 

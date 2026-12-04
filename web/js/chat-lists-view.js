@@ -70,6 +70,11 @@ function renderChatPhotoPreview() {
 }
 
 function renderChat() {
+  var sendBtn = document.querySelector('#sharedComposer .send-circle');
+  if (sendBtn) {
+    sendBtn.disabled = Boolean(state.isSending);
+    sendBtn.style.opacity = state.isSending ? '0.45' : '';
+  }
   var list = document.getElementById('chatList');
   if (!list) return;
   if (state.messages.length === 0 && !state.isSending) {
@@ -144,7 +149,10 @@ function renderChat() {
     return parts.join('');
   }).join('');
 
-  if (state.isSending) {
+  var hasStreamDraft = state.messages.some(function(m) {
+    return m && String(m.id || '').indexOf('STREAM_') === 0;
+  });
+  if (state.isSending && !hasStreamDraft) {
     var statusHtml = state.sendingStatusText
       ? '<span class="thinking-status" style="margin-left:8px;font-size:12px;color:var(--text-sub,#64748b);">' + escapeHtml(state.sendingStatusText) + '</span>'
       : '';
@@ -367,7 +375,6 @@ function executeChatSend(msgObj, plainText, photo) {
         } else {
           streamMsgObj.aiText = accumulatedText;
         }
-        state.isSending = false;
         state.sendingStatusText = '';
         renderChat();
         scrollToChatBottom();

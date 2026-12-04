@@ -675,8 +675,9 @@ export async function applyTaskActions(
   for (const act of actions) {
     if (!act || !act.action) continue;
 
-    if (act.action === 'add' && act.title) {
-      let addTitle = String(act.title).trim();
+    const rawAddTitle = act.title || act.new_title || '';
+    if (act.action === 'add' && String(rawAddTitle).trim()) {
+      let addTitle = String(rawAddTitle).trim();
       if (act.category && !/^\[[^\]]+\]/.test(addTitle)) {
         addTitle = applyTaskCategoryPrefix(addTitle, String(act.category));
       }

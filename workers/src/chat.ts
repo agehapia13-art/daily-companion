@@ -13,7 +13,7 @@ import {
   getShoppingList,
   getTasks,
   loadFastState,
-  saveFastState,
+  mutateFastState,
   setMemoryValue,
   updateCycleStampsSafely
 } from './db';
@@ -31,6 +31,7 @@ import { Env, LogEntry, MemoryMap } from './types';
 import {
   corsHeaders,
   formatJstDateTime,
+  formatJstIso,
   formatJstYmd,
   getJstClock,
   getLogicalDayKey,
@@ -38,7 +39,7 @@ import {
   parseCycleStampItems,
   toJstDate
 } from './utils';
-import { fetchWeatherAndPressure, isWeatherStale } from './weather';
+import { fetchWeatherAndPressure, isWeatherStale, refreshBriefingWeatherLine } from './weather';
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 const DEFAULT_CHAT_MODEL = 'gemini-3.5-flash-lite';
@@ -1129,11 +1130,25 @@ export async function handleChatStream(
             pressureAlertVal = freshW.pressureAlert;
             memory.weather_info = freshW.weatherInfo;
             memory.pressure_alert = freshW.pressureAlert;
-            fastState.weatherFetchedAt = now.toISOString();
+            const fetchedAtIso = formatJstIso(new Date());
+            fastState.weatherFetchedAt = fetchedAtIso;
             await Promise.all([
               setMemoryValue(env, 'weather_info', freshW.weatherInfo),
               setMemoryValue(env, 'pressure_alert', freshW.pressureAlert),
-              saveFastState(env, fastState)
+              mutateFastState(
+                env,
+                (latest) => {
+                  latest.weatherFetchedAt = fetchedAtIso;
+                  refreshBriefingWeatherLine(
+                    latest,
+                    freshW.weatherInfo,
+                    freshW.pressureAlert,
+                    workBoundary.workMode
+                  );
+                  return true;
+                },
+                now
+              )
             ]);
           }
         } catch (wErr) {
@@ -1455,27 +1470,37 @@ export async function handleChatStream(
           ? await getWorkModeAndBoundary(env, now)
           : workBoundary;
       const lists = await buildListsSnapshot(env, undefined, now);
-      const latestFastState = await loadFastState(env, now);
-      if (chatCompletedIds.length > 0) {
-        for (const cid of chatCompletedIds) {
-          if (!latestFastState.completedToday[cid]) {
-            latestFastState.completedToday[cid] = true;
+      let lowModeToggled = false;
+      const latestFastState = await mutateFastState(
+        env,
+        (latest) => {
+          lowModeToggled = false;
+          if (chatCompletedIds.length > 0) {
+            for (const cid of chatCompletedIds) {
+              if (!latest.completedToday[cid]) {
+                latest.completedToday[cid] = true;
+              }
+            }
           }
-        }
-      }
-      if (sc && typeof sc === 'object') {
-        if (typeof sc.mark_low_mode === 'boolean') {
-          if (latestFastState.isLowMode !== sc.mark_low_mode) {
-            deckNeedsRefresh = true;
+          if (sc && typeof sc === 'object') {
+            if (typeof sc.mark_low_mode === 'boolean') {
+              if (latest.isLowMode !== sc.mark_low_mode) {
+                lowModeToggled = true;
+              }
+              latest.isLowMode = sc.mark_low_mode;
+            }
+            if (sc.completed_anchor_id) {
+              latest.completedToday[String(sc.completed_anchor_id)] = true;
+            }
           }
-          latestFastState.isLowMode = sc.mark_low_mode;
-        }
-        if (sc.completed_anchor_id) {
-          latestFastState.completedToday[String(sc.completed_anchor_id)] = true;
-        }
+          latest.listCache = lists;
+          return true;
+        },
+        now
+      );
+      if (lowModeToggled) {
+        deckNeedsRefresh = true;
       }
-      latestFastState.listCache = lists;
-      await saveFastState(env, latestFastState);
 
       const deck = composeHomeDeck(latestWorkBoundary.workMode, now, latestFastState);
       const shouldRefreshDeck =

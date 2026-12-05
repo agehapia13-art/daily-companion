@@ -231,13 +231,26 @@ export function ensureLogicalDayBoundary(
   return { state: normalized, rolledOver: true };
 }
 
-export async function loadFastState(env: Env, now: Date = new Date()): Promise<FastState> {
+async function readFastStateCandidate(
+  env: Env,
+  now: Date
+): Promise<{
+  hasRow: boolean;
+  dbRevision: number;
+  state: FastState;
+  rolledOver: boolean;
+}> {
   let parsed: FastState | null = null;
   let hasRow = false;
+  let dbRevision = 0;
 
-  const row = await env.DB.prepare('SELECT json_data FROM fast_state WHERE id = 1').first<{ json_data: string }>();
+  const row = await env.DB.prepare('SELECT revision, json_data FROM fast_state WHERE id = 1').first<{
+    revision: number;
+    json_data: string;
+  }>();
   if (row && row.json_data) {
     hasRow = true;
+    dbRevision = Number(row.revision) || 0;
     try {
       parsed = JSON.parse(row.json_data) as FastState;
     } catch {
@@ -246,7 +259,9 @@ export async function loadFastState(env: Env, now: Date = new Date()): Promise<F
   }
 
   if (!parsed) {
-    const memRow = await env.DB.prepare("SELECT value FROM memory WHERE key = 'V2_FAST_STATE'").first<{ value: string }>();
+    const memRow = await env.DB.prepare("SELECT value FROM memory WHERE key = 'V2_FAST_STATE'").first<{
+      value: string;
+    }>();
     if (memRow && memRow.value) {
       try {
         parsed = JSON.parse(memRow.value) as FastState;
@@ -257,29 +272,69 @@ export async function loadFastState(env: Env, now: Date = new Date()): Promise<F
   }
 
   const check = ensureLogicalDayBoundary(parsed, now);
-  if (check.rolledOver || !hasRow) {
-    await saveFastState(env, check.state);
+  if (hasRow && dbRevision > 0) {
+    check.state.revision = dbRevision;
   }
-  return check.state;
+  return {
+    hasRow,
+    dbRevision,
+    state: check.state,
+    rolledOver: check.rolledOver
+  };
 }
 
-export async function saveFastState(env: Env, state: FastState): Promise<void> {
-  if (!state) return;
-  state.revision = (Number(state.revision) || 0) + 1;
-  const jsonData = JSON.stringify(state);
-  const updatedAt = formatJstIso();
+export async function loadFastState(env: Env, now: Date = new Date()): Promise<FastState> {
+  return mutateFastState(env, () => false, now);
+}
 
-  await env.DB.prepare(
-    `INSERT INTO fast_state (id, day_key, revision, json_data, updated_at)
-     VALUES (1, ?, ?, ?, ?)
-     ON CONFLICT(id) DO UPDATE SET
-       day_key = excluded.day_key,
-       revision = excluded.revision,
-       json_data = excluded.json_data,
-       updated_at = excluded.updated_at`
-  )
-    .bind(state.dayKey, state.revision, jsonData, updatedAt)
-    .run();
+/**
+ * D1 の fast_state を楽観的ロック（revision CAS）付きで部分更新する。
+ * 競合発生時は最新状態を再読込して mutator を再実行する。
+ */
+export async function mutateFastState(
+  env: Env,
+  mutator: (state: FastState) => boolean | void | Promise<boolean | void>,
+  now: Date = new Date(),
+  maxRetries = 5
+): Promise<FastState> {
+  for (let attempt = 0; attempt < maxRetries; attempt++) {
+    const { hasRow, dbRevision, state, rolledOver } = await readFastStateCandidate(env, now);
+    const mutResult = await mutator(state);
+    const shouldWrite = mutResult !== false || rolledOver || !hasRow;
+    if (!shouldWrite) {
+      return state;
+    }
+
+    const nextRevision = (hasRow ? dbRevision : 0) + 1;
+    state.revision = nextRevision;
+    const jsonData = JSON.stringify(state);
+    const updatedAt = formatJstIso();
+
+    if (!hasRow) {
+      const res = await env.DB.prepare(
+        `INSERT OR IGNORE INTO fast_state (id, day_key, revision, json_data, updated_at)
+         VALUES (1, ?, ?, ?, ?)`
+      )
+        .bind(state.dayKey, nextRevision, jsonData, updatedAt)
+        .run();
+      if ((res.meta?.changes ?? 0) > 0) {
+        return state;
+      }
+    } else {
+      const res = await env.DB.prepare(
+        `UPDATE fast_state
+         SET day_key = ?, revision = ?, json_data = ?, updated_at = ?
+         WHERE id = 1 AND revision = ?`
+      )
+        .bind(state.dayKey, nextRevision, jsonData, updatedAt, dbRevision)
+        .run();
+      if ((res.meta?.changes ?? 0) > 0) {
+        return state;
+      }
+    }
+  }
+
+  throw new Error('fast_state の同時更新が競合しました。もう一度お試しください。');
 }
 
 // ==========================================

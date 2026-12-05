@@ -16,7 +16,7 @@ import {
   isOpProcessed,
   loadFastState,
   markOpProcessed,
-  saveFastState,
+  mutateFastState,
   setMemoryValue,
   toggleShoppingItemById,
   updateCycleStampsSafely
@@ -240,7 +240,7 @@ function buildActiveSessionFromPayload(c: Record<string, any>, now: Date, nowIso
 
 async function executeCompleteSessionCore(
   env: Env,
-  fastState: FastState,
+  fallbackActiveSession: ActiveSession | null,
   p: Record<string, any>,
   now: Date,
   nowStr: string,
@@ -251,8 +251,9 @@ async function executeCompleteSessionCore(
   notices: string[];
   addedChatMessage: ReturnType<typeof buildChatLogEntryObject>;
   mirrorEvents: MirrorEvent[];
+  applyFastStatePatch: (target: FastState) => void;
 }> {
-  const session = (p.session || fastState.activeSession || {}) as Record<string, any>;
+  const session = (p.session || fallbackActiveSession || {}) as Record<string, any>;
   const mood = String(p.mood || '').trim();
   const note = String(p.note || '').trim();
   const keepOpen = Boolean(p.keepOpen);
@@ -278,6 +279,7 @@ async function executeCompleteSessionCore(
   }
 
   const sessionTitle = String(session.title || '行動').trim();
+  let triaged = false;
 
   try {
     if (session.isTriage) {
@@ -304,7 +306,7 @@ async function executeCompleteSessionCore(
         );
         notices.push(...res.notices);
       }
-      fastState.triagedToday = true;
+      triaged = true;
     }
 
     if (!keepOpen) {
@@ -340,17 +342,23 @@ async function executeCompleteSessionCore(
     notices.push('⚠️ 一部の状態反映に失敗しました');
   }
 
-  if (session.id && !session.isCustom && !session.isSleepCard) {
-    fastState.completedToday[String(session.id)] = true;
-  }
-  if (!keepOpen && session.linkedType === 'task' && session.linkedId) {
-    fastState.completedToday[String(session.linkedId)] = true;
-  }
-  fastState.activeSession = null;
-  fastState.lastAction = {
+  const lastAction = {
     title: session.isSleepCard ? '睡眠・起床' : sessionTitle,
     completedAt: nowIso,
     isSleep: Boolean(session.isSleepCard)
+  };
+  const applyFastStatePatch = (target: FastState) => {
+    if (triaged) {
+      target.triagedToday = true;
+    }
+    if (session.id && !session.isCustom && !session.isSleepCard) {
+      target.completedToday[String(session.id)] = true;
+    }
+    if (!keepOpen && session.linkedType === 'task' && session.linkedId) {
+      target.completedToday[String(session.linkedId)] = true;
+    }
+    target.activeSession = null;
+    target.lastAction = lastAction;
   };
 
   const rawUsedMins = Number(p.usedMins);
@@ -416,7 +424,7 @@ async function executeCompleteSessionCore(
     aiReply: aiReplyStr
   });
 
-  return { notices, addedChatMessage, mirrorEvents };
+  return { notices, addedChatMessage, mirrorEvents, applyFastStatePatch };
 }
 
 // =============================================================================
@@ -459,8 +467,8 @@ export async function apiGetHomeBootstrap(
     getWorkModeAndBoundary(env, now)
   ]);
 
-  let stateDirty = false;
   const mirrorEvents: MirrorEvent[] = [];
+  let freshWeather: { weatherInfo: string; pressureAlert: string; fetchedAt: string } | null = null;
 
   if (isWeatherStale(fastState, workBoundary.workMode, memory.weather_info, now)) {
     try {
@@ -476,14 +484,11 @@ export async function apiGetHomeBootstrap(
           { type: 'set_memory', key: 'weather_info', value: freshW.weatherInfo },
           { type: 'set_memory', key: 'pressure_alert', value: freshW.pressureAlert }
         );
-        fastState.weatherFetchedAt = formatJstIso(now);
-        refreshBriefingWeatherLine(
-          fastState,
-          memory.weather_info,
-          memory.pressure_alert,
-          workBoundary.workMode
-        );
-        stateDirty = true;
+        freshWeather = {
+          weatherInfo: freshW.weatherInfo,
+          pressureAlert: freshW.pressureAlert,
+          fetchedAt: formatJstIso(new Date())
+        };
       }
     } catch (wErr) {
       console.warn('Bootstrap 天気更新警告:', wErr instanceof Error ? wErr.message : String(wErr));
@@ -493,7 +498,7 @@ export async function apiGetHomeBootstrap(
   // 日跨ぎ・天気鮮度チェックの後にリビジョン一致を判定（天気・日付更新のスキップを防止）
   if (
     !force &&
-    !stateDirty &&
+    !freshWeather &&
     clientRevision > 0 &&
     Number(fastState.revision) === clientRevision &&
     fastState.dailyBriefing &&
@@ -515,9 +520,10 @@ export async function apiGetHomeBootstrap(
     getLogicalTodayLogs(env, now)
   ]);
 
+  let freshBriefing: FastState['dailyBriefing'] = null;
   if (!fastState.dailyBriefing || fastState.dailyBriefing.dateKey !== fastState.dayKey) {
     const uncompletedTasks = lists.tasks.filter((t) => !t.done && t.status !== '完了');
-    fastState.dailyBriefing = buildDailyBriefingObj(
+    freshBriefing = buildDailyBriefingObj(
       memory.weather_info,
       memory.pressure_alert,
       workBoundary.workMode,
@@ -527,15 +533,15 @@ export async function apiGetHomeBootstrap(
       now,
       memory.monthly_report_ready === 'TRUE'
     );
-    stateDirty = true;
   }
 
+  let freshAiDeck: FastState['aiDeck'] | null = null;
   if (
     !fastState.aiDeck ||
     !Array.isArray(fastState.aiDeck.cards) ||
     fastState.aiDeck.cards.length === 0
   ) {
-    fastState.aiDeck = await generateAiDeck(env, {
+    freshAiDeck = await generateAiDeck(env, {
       reason: 'bootstrap_fallback',
       now,
       memory,
@@ -548,19 +554,47 @@ export async function apiGetHomeBootstrap(
       todayLogsText: buildCondensedLogsFromArray(todayLogs),
       useFlashModel: false
     });
-    stateDirty = true;
   }
 
-  fastState.listCache = lists;
-  if (stateDirty) {
-    await saveFastState(env, fastState);
+  let latestFastState: FastState;
+  if (freshWeather || freshBriefing || freshAiDeck) {
+    latestFastState = await mutateFastState(
+      env,
+      (latest) => {
+        if (freshBriefing && (!latest.dailyBriefing || latest.dailyBriefing.dateKey !== latest.dayKey)) {
+          latest.dailyBriefing = freshBriefing;
+        }
+        if (freshWeather) {
+          latest.weatherFetchedAt = freshWeather.fetchedAt;
+          refreshBriefingWeatherLine(
+            latest,
+            freshWeather.weatherInfo,
+            freshWeather.pressureAlert,
+            workBoundary.workMode
+          );
+        }
+        if (
+          freshAiDeck &&
+          (!latest.aiDeck || !Array.isArray(latest.aiDeck.cards) || latest.aiDeck.cards.length === 0)
+        ) {
+          latest.aiDeck = freshAiDeck;
+        }
+        latest.listCache = lists;
+        return true;
+      },
+      now
+    );
     mirrorEvents.push({ type: 'sync_snapshot' });
+  } else {
+    latestFastState = await loadFastState(env, now);
+    latestFastState.listCache = lists;
   }
+
   if (mirrorEvents.length > 0) {
     ctx.waitUntil(mirrorToSheets(env, mirrorEvents));
   }
 
-  const deck = composeHomeDeck(workBoundary.workMode, now, fastState);
+  const deck = composeHomeDeck(workBoundary.workMode, now, latestFastState);
   const weatherLine = formatWeatherLineForHome(
     memory.weather_info,
     memory.pressure_alert,
@@ -570,7 +604,7 @@ export async function apiGetHomeBootstrap(
 
   return {
     authorized: true,
-    state: fastState,
+    state: latestFastState,
     deck,
     boundary: workBoundary.heroBoundary,
     workMode: workBoundary.workMode,
@@ -578,7 +612,7 @@ export async function apiGetHomeBootstrap(
     weatherLine,
     weatherInfo: memory.weather_info || '',
     pressureAlert: memory.pressure_alert || 'FALSE',
-    deltaText: buildDeltaText(fastState.lastAction, now),
+    deltaText: buildDeltaText(latestFastState.lastAction, now),
     lists,
     chatMessages
   };
@@ -597,20 +631,32 @@ export async function apiStartAction(
   const now = new Date();
   const nowStr = formatJstDateTime(now);
   const nowIso = formatJstIso(now);
-  const fastState = await loadFastState(env, now);
 
   if (!cardPayload || !cardPayload.title) {
-    fastState.activeSession = null;
-    await saveFastState(env, fastState);
+    const fastState = await mutateFastState(
+      env,
+      (latest) => {
+        latest.activeSession = null;
+        return true;
+      },
+      now
+    );
     ctx.waitUntil(mirrorToSheets(env, [{ type: 'sync_snapshot' }]));
     return { authorized: true, state: fastState };
   }
 
   const session = buildActiveSessionFromPayload(cardPayload, now, nowIso);
-  fastState.activeSession = session;
-  if (fastState.dailyBriefing) {
-    fastState.dailyBriefing.dismissed = true;
-  }
+  let fastState = await mutateFastState(
+    env,
+    (latest) => {
+      latest.activeSession = session;
+      if (latest.dailyBriefing) {
+        latest.dailyBriefing.dismissed = true;
+      }
+      return true;
+    },
+    now
+  );
 
   const [memory, workBoundary] = await Promise.all([
     getMemory(env),
@@ -642,7 +688,7 @@ export async function apiStartAction(
       getInputStockList(env, '未'),
       getLogicalTodayLogs(env, now)
     ]);
-    fastState.aiDeck = await generateAiDeck(env, {
+    const freshAiDeck = await generateAiDeck(env, {
       reason: 'start_action',
       now,
       memory,
@@ -656,9 +702,16 @@ export async function apiStartAction(
       startedCard: session,
       useFlashModel: false
     });
+    fastState = await mutateFastState(
+      env,
+      (latest) => {
+        latest.aiDeck = freshAiDeck;
+        return true;
+      },
+      now
+    );
   }
 
-  await saveFastState(env, fastState);
   mirrorEvents.push({ type: 'sync_snapshot' });
   ctx.waitUntil(mirrorToSheets(env, mirrorEvents));
 
@@ -684,13 +737,19 @@ export async function apiPausedSession(
     return unauthorizedPayload();
   }
   const now = new Date();
-  const fastState = await loadFastState(env, now);
   const p = payload && typeof payload === 'object' ? payload : {};
-  fastState.pausedSession = p.pausedSession ? (p.pausedSession as any) : null;
-  if (Object.prototype.hasOwnProperty.call(p, 'activeSession')) {
-    fastState.activeSession = p.activeSession ? (p.activeSession as any) : null;
-  }
-  await saveFastState(env, fastState);
+  const hasActiveSession = Object.prototype.hasOwnProperty.call(p, 'activeSession');
+  const fastState = await mutateFastState(
+    env,
+    (latest) => {
+      latest.pausedSession = p.pausedSession ? (p.pausedSession as any) : null;
+      if (hasActiveSession) {
+        latest.activeSession = p.activeSession ? (p.activeSession as any) : null;
+      }
+      return true;
+    },
+    now
+  );
   ctx.waitUntil(mirrorToSheets(env, [{ type: 'sync_snapshot' }]));
   return { authorized: true, state: fastState };
 }
@@ -711,7 +770,7 @@ export async function apiCompleteAction(
   const nowStr = formatJstDateTime(now);
   const nowIso = formatJstIso(now);
   const logicalDayStr = getLogicalDayKey(now);
-  const fastState = await loadFastState(env, now);
+  const initialFastState = await loadFastState(env, now);
 
   if (clientOpId) {
     const claimRes = await env.DB.prepare(
@@ -725,12 +784,12 @@ export async function apiCompleteAction(
         getWorkModeAndBoundary(env, now)
       ]);
       const listsDup =
-        fastState.listCache || (await buildListsSnapshot(env, memoryDup, now));
+        initialFastState.listCache || (await buildListsSnapshot(env, memoryDup, now));
       return {
         authorized: true,
         duplicateSkipped: true,
-        state: fastState,
-        deck: composeHomeDeck(workBoundaryDup.workMode, now, fastState),
+        state: initialFastState,
+        deck: composeHomeDeck(workBoundaryDup.workMode, now, initialFastState),
         lists: listsDup,
         boundary: workBoundaryDup.heroBoundary
       };
@@ -741,7 +800,7 @@ export async function apiCompleteAction(
   try {
     execResult = await executeCompleteSessionCore(
       env,
-      fastState,
+      initialFastState.activeSession,
       p,
       now,
       nowStr,
@@ -756,7 +815,7 @@ export async function apiCompleteAction(
     throw err;
   }
 
-  const { notices, addedChatMessage, mirrorEvents } = execResult;
+  const { notices, addedChatMessage, mirrorEvents, applyFastStatePatch } = execResult;
 
   const memory = await getMemory(env);
   const [lists, workBoundary] = await Promise.all([
@@ -764,8 +823,15 @@ export async function apiCompleteAction(
     getWorkModeAndBoundary(env, now)
   ]);
 
-  fastState.listCache = lists;
-  await saveFastState(env, fastState);
+  const fastState = await mutateFastState(
+    env,
+    (latest) => {
+      applyFastStatePatch(latest);
+      latest.listCache = lists;
+      return true;
+    },
+    now
+  );
 
   mirrorEvents.push({ type: 'sync_snapshot' });
   ctx.waitUntil(mirrorToSheets(env, mirrorEvents));
@@ -796,18 +862,28 @@ export async function apiDismissCardToday(
   }
 
   const now = new Date();
-  const fastState = await loadFastState(env, now);
-
+  let fastState: FastState;
   if (cardId) {
     const cleanTitle = cardTitle && String(cardTitle).trim() ? String(cardTitle).trim() : '';
-    fastState.dismissedToday[String(cardId)] = cleanTitle || true;
     const mirrorEvents: MirrorEvent[] = [{ type: 'sync_snapshot' }];
-    if (cardId === '__briefing__' && fastState.dailyBriefing) {
-      fastState.dailyBriefing.dismissed = true;
+    const preState = await loadFastState(env, now);
+    if (cardId === '__briefing__' && preState.dailyBriefing) {
       await consumeMonthlyReportFlagIfNeeded(env, mirrorEvents);
     }
-    await saveFastState(env, fastState);
+    fastState = await mutateFastState(
+      env,
+      (latest) => {
+        latest.dismissedToday[String(cardId)] = cleanTitle || true;
+        if (cardId === '__briefing__' && latest.dailyBriefing) {
+          latest.dailyBriefing.dismissed = true;
+        }
+        return true;
+      },
+      now
+    );
     ctx.waitUntil(mirrorToSheets(env, mirrorEvents));
+  } else {
+    fastState = await loadFastState(env, now);
   }
 
   const workBoundary = await getWorkModeAndBoundary(env, now);
@@ -839,10 +915,16 @@ export async function apiMutateListItem(
   }
 
   const now = new Date();
-  const [fastState, memory] = await Promise.all([loadFastState(env, now), getMemory(env)]);
+  const memory = await getMemory(env);
   const lists = await buildListsSnapshot(env, memory, now);
-  fastState.listCache = lists;
-  await saveFastState(env, fastState);
+  await mutateFastState(
+    env,
+    (latest) => {
+      latest.listCache = lists;
+      return true;
+    },
+    now
+  );
   ctx.waitUntil(mirrorToSheets(env, [{ type: 'sync_snapshot' }]));
 
   return {
@@ -867,16 +949,19 @@ export async function apiFlushOutboxBatch(
   const nowIso = formatJstIso(now);
   const logicalDayStr = getLogicalDayKey(now);
 
-  const [fastState, memory, workBoundary] = await Promise.all([
+  const [initialFastState, memory, workBoundary] = await Promise.all([
     loadFastState(env, now),
     getMemory(env),
     getWorkModeAndBoundary(env, now)
   ]);
 
+  // バッチ内の連続操作（例: start -> complete）で直前セッションを参照できるようシミュレーション用コピーを持つ
+  const simState = JSON.parse(JSON.stringify(initialFastState)) as FastState;
+  const fastStatePatches: Array<(target: FastState) => void> = [];
   const results: Array<{ id: string; ok: boolean; duplicateSkipped?: boolean; error?: string }> = [];
   const addedChatMessages: Array<ReturnType<typeof buildChatLogEntryObject>> = [];
   const mirrorEvents: MirrorEvent[] = [];
-  let needAiDeckForActive = false;
+  let startedCardForDeck: ActiveSession | null = null;
   let briefingDismissedInBatch = false;
 
   for (let i = 0; i < operations.length; i++) {
@@ -893,13 +978,23 @@ export async function apiFlushOutboxBatch(
 
       if (funcName === 'apiStartAction' || funcName === 'start_action') {
         if (!p || !p.title) {
-          fastState.activeSession = null;
-          needAiDeckForActive = false;
+          const patch = (t: FastState) => {
+            t.activeSession = null;
+          };
+          patch(simState);
+          fastStatePatches.push(patch);
+          startedCardForDeck = null;
         } else {
           const session = buildActiveSessionFromPayload(p, now, nowIso);
-          fastState.activeSession = session;
-          if (fastState.dailyBriefing) {
-            fastState.dailyBriefing.dismissed = true;
+          const patch = (t: FastState) => {
+            t.activeSession = session;
+            if (t.dailyBriefing) {
+              t.dailyBriefing.dismissed = true;
+            }
+          };
+          patch(simState);
+          fastStatePatches.push(patch);
+          if (simState.dailyBriefing) {
             briefingDismissedInBatch = true;
           }
           if (session.isSleepCard) {
@@ -912,9 +1007,9 @@ export async function apiFlushOutboxBatch(
             };
             await appendLog(env, logEntry);
             mirrorEvents.push({ type: 'append_log', entry: logEntry });
-            needAiDeckForActive = false;
+            startedCardForDeck = null;
           } else {
-            needAiDeckForActive = !session.isWorkBlock;
+            startedCardForDeck = !session.isWorkBlock ? session : null;
           }
         }
         if (opId) await markOpProcessed(env, opId);
@@ -923,7 +1018,7 @@ export async function apiFlushOutboxBatch(
         const cp = (p && typeof p === 'object' ? p : {}) as Record<string, any>;
         const completed = await executeCompleteSessionCore(
           env,
-          fastState,
+          simState.activeSession,
           cp,
           now,
           nowStr,
@@ -931,7 +1026,9 @@ export async function apiFlushOutboxBatch(
           logicalDayStr,
           i
         );
-        needAiDeckForActive = false;
+        completed.applyFastStatePatch(simState);
+        fastStatePatches.push(completed.applyFastStatePatch);
+        startedCardForDeck = null;
         addedChatMessages.push(completed.addedChatMessage);
         mirrorEvents.push(...completed.mirrorEvents);
         if (opId) await markOpProcessed(env, opId);
@@ -941,9 +1038,15 @@ export async function apiFlushOutboxBatch(
         const cid = String(dp.cardId || '').trim();
         if (cid) {
           const cleanTitle = dp.cardTitle && String(dp.cardTitle).trim() ? String(dp.cardTitle).trim() : '';
-          fastState.dismissedToday[cid] = cleanTitle || true;
-          if (cid === '__briefing__' && fastState.dailyBriefing) {
-            fastState.dailyBriefing.dismissed = true;
+          const patch = (t: FastState) => {
+            t.dismissedToday[cid] = cleanTitle || true;
+            if (cid === '__briefing__' && t.dailyBriefing) {
+              t.dailyBriefing.dismissed = true;
+            }
+          };
+          patch(simState);
+          fastStatePatches.push(patch);
+          if (cid === '__briefing__' && simState.dailyBriefing) {
             briefingDismissedInBatch = true;
           }
         }
@@ -961,10 +1064,17 @@ export async function apiFlushOutboxBatch(
         results.push({ id: opId, ok: true });
       } else if (funcName === 'apiPausedSession' || funcName === 'paused_session') {
         const pp = (p && typeof p === 'object' ? p : {}) as Record<string, any>;
-        fastState.pausedSession = pp.pausedSession ? (pp.pausedSession as any) : null;
-        if (Object.prototype.hasOwnProperty.call(pp, 'activeSession')) {
-          fastState.activeSession = pp.activeSession ? (pp.activeSession as any) : null;
-        }
+        const hasActive = Object.prototype.hasOwnProperty.call(pp, 'activeSession');
+        const pausedVal = pp.pausedSession ? (pp.pausedSession as any) : null;
+        const activeVal = pp.activeSession ? (pp.activeSession as any) : null;
+        const patch = (t: FastState) => {
+          t.pausedSession = pausedVal;
+          if (hasActive) {
+            t.activeSession = activeVal;
+          }
+        };
+        patch(simState);
+        fastStatePatches.push(patch);
         mirrorEvents.push({ type: 'sync_snapshot' });
         if (opId) await markOpProcessed(env, opId);
         results.push({ id: opId, ok: true });
@@ -995,12 +1105,28 @@ export async function apiFlushOutboxBatch(
   const latestMemory = await getMemory(env);
   const [lists, todayLogs] = await Promise.all([
     buildListsSnapshot(env, latestMemory, now),
-    needAiDeckForActive ? getLogicalTodayLogs(env, now) : Promise.resolve([])
+    startedCardForDeck ? getLogicalTodayLogs(env, now) : Promise.resolve([])
   ]);
 
-  if (fastState.activeSession && needAiDeckForActive) {
+  let fastState = await mutateFastState(
+    env,
+    (latest) => {
+      for (const patch of fastStatePatches) {
+        patch(latest);
+      }
+      latest.listCache = lists;
+      return true;
+    },
+    now
+  );
+
+  if (
+    startedCardForDeck &&
+    fastState.activeSession &&
+    fastState.activeSession.id === startedCardForDeck.id
+  ) {
     try {
-      fastState.aiDeck = await generateAiDeck(env, {
+      const freshAiDeck = await generateAiDeck(env, {
         reason: 'start_action',
         now,
         memory: latestMemory,
@@ -1014,6 +1140,14 @@ export async function apiFlushOutboxBatch(
         startedCard: fastState.activeSession,
         useFlashModel: false
       });
+      fastState = await mutateFastState(
+        env,
+        (latest) => {
+          latest.aiDeck = freshAiDeck;
+          return true;
+        },
+        now
+      );
     } catch (deckErr) {
       console.error(
         'apiFlushOutboxBatch aiDeck エラー:',
@@ -1021,9 +1155,6 @@ export async function apiFlushOutboxBatch(
       );
     }
   }
-
-  fastState.listCache = lists;
-  await saveFastState(env, fastState);
 
   mirrorEvents.push({ type: 'sync_snapshot' });
   ctx.waitUntil(mirrorToSheets(env, mirrorEvents));
@@ -1085,67 +1216,83 @@ export async function apiRefreshDeck(
     useFlashModel: false
   });
 
-  if (isAppend) {
-    const appendUnique = <T extends { id?: string; title?: string }>(base: T[], additions: T[]): T[] => {
-      const seenId: Record<string, boolean> = {};
-      const seenTitle: Record<string, boolean> = {};
-      const out: T[] = [];
-      for (const c of base) {
-        if (!c || !c.id || seenId[c.id]) continue;
-        seenId[c.id] = true;
-        if (c.title) seenTitle[String(c.title).trim()] = true;
-        out.push(c);
+  const updatedState = await mutateFastState(
+    env,
+    (latest) => {
+      const latestCards =
+        latest.aiDeck && Array.isArray(latest.aiDeck.cards) ? latest.aiDeck.cards : [];
+      const latestLowCards =
+        latest.aiDeck && Array.isArray(latest.aiDeck.lowCards) ? latest.aiDeck.lowCards : [];
+
+      if (isAppend) {
+        const appendUnique = <T extends { id?: string; title?: string }>(
+          base: T[],
+          additions: T[]
+        ): T[] => {
+          const seenId: Record<string, boolean> = {};
+          const seenTitle: Record<string, boolean> = {};
+          const out: T[] = [];
+          for (const c of base) {
+            if (!c || !c.id || seenId[c.id]) continue;
+            seenId[c.id] = true;
+            if (c.title) seenTitle[String(c.title).trim()] = true;
+            out.push(c);
+          }
+          for (const c of additions) {
+            if (!c || !c.id || seenId[c.id]) continue;
+            const t = c.title ? String(c.title).trim() : '';
+            if (t && seenTitle[t]) continue;
+            seenId[c.id] = true;
+            if (t) seenTitle[t] = true;
+            out.push(c);
+          }
+          return out;
+        };
+
+        latest.aiDeck = {
+          generatedAt: freshDeck.generatedAt,
+          cards: isLowMode ? latestCards : appendUnique(latestCards, freshDeck.cards || []),
+          lowCards: isLowMode
+            ? appendUnique(latestLowCards, freshDeck.lowCards || [])
+            : latestLowCards
+        };
+      } else {
+        const excludeSet: Record<string, boolean> = {};
+        (Array.isArray(excludeIds) ? excludeIds : []).forEach((id) => {
+          excludeSet[String(id)] = true;
+        });
+
+        const oldKept = latestCards.filter((c) => c && !excludeSet[c.id]);
+        const seen: Record<string, boolean> = {};
+        const mergedCards = [];
+        for (const c of freshDeck.cards.concat(oldKept)) {
+          if (c && c.id && !seen[c.id]) {
+            seen[c.id] = true;
+            mergedCards.push(c);
+          }
+        }
+
+        latest.aiDeck = {
+          generatedAt: freshDeck.generatedAt,
+          cards: mergedCards,
+          lowCards:
+            freshDeck.lowCards && freshDeck.lowCards.length > 0
+              ? freshDeck.lowCards
+              : latestLowCards
+        };
       }
-      for (const c of additions) {
-        if (!c || !c.id || seenId[c.id]) continue;
-        const t = c.title ? String(c.title).trim() : '';
-        if (t && seenTitle[t]) continue;
-        seenId[c.id] = true;
-        if (t) seenTitle[t] = true;
-        out.push(c);
-      }
-      return out;
-    };
+      return true;
+    },
+    now
+  );
 
-    fastState.aiDeck = {
-      generatedAt: freshDeck.generatedAt,
-      cards: isLowMode ? prevCards : appendUnique(prevCards, freshDeck.cards || []),
-      lowCards: isLowMode ? appendUnique(prevLowCards, freshDeck.lowCards || []) : prevLowCards
-    };
-  } else {
-    const excludeSet: Record<string, boolean> = {};
-    (Array.isArray(excludeIds) ? excludeIds : []).forEach((id) => {
-      excludeSet[String(id)] = true;
-    });
-
-    const oldKept = prevCards.filter((c) => c && !excludeSet[c.id]);
-    const seen: Record<string, boolean> = {};
-    const mergedCards = [];
-    for (const c of freshDeck.cards.concat(oldKept)) {
-      if (c && c.id && !seen[c.id]) {
-        seen[c.id] = true;
-        mergedCards.push(c);
-      }
-    }
-
-    fastState.aiDeck = {
-      generatedAt: freshDeck.generatedAt,
-      cards: mergedCards,
-      lowCards:
-        freshDeck.lowCards && freshDeck.lowCards.length > 0
-          ? freshDeck.lowCards
-          : prevLowCards
-    };
-  }
-
-  await saveFastState(env, fastState);
   ctx.waitUntil(mirrorToSheets(env, [{ type: 'sync_snapshot' }]));
 
-  const deck = composeHomeDeck(workBoundary.workMode, now, fastState);
+  const deck = composeHomeDeck(workBoundary.workMode, now, updatedState);
 
   return {
     authorized: true,
-    aiDeck: fastState.aiDeck,
+    aiDeck: updatedState.aiDeck,
     deck
   };
 }
@@ -1338,17 +1485,20 @@ export async function handleInternalSyncMemory(
     }
 
     if (body.fastStateUpdates && typeof body.fastStateUpdates === 'object') {
-      const fastState = await loadFastState(env);
-      const preservedSleepSession =
-        fastState.activeSession && fastState.activeSession.isSleepCard
-          ? fastState.activeSession
-          : null;
-      Object.assign(fastState, body.fastStateUpdates);
-      if (preservedSleepSession && !fastState.activeSession) {
-        fastState.activeSession = preservedSleepSession;
-      }
-      const { state: normalized } = ensureLogicalDayBoundary(fastState);
-      await saveFastState(env, normalized);
+      const updates = body.fastStateUpdates;
+      await mutateFastState(env, (latest) => {
+        const preservedSleepSession =
+          latest.activeSession && latest.activeSession.isSleepCard
+            ? latest.activeSession
+            : null;
+        Object.assign(latest, updates);
+        if (preservedSleepSession && !latest.activeSession) {
+          latest.activeSession = preservedSleepSession;
+        }
+        const { state: normalized } = ensureLogicalDayBoundary(latest);
+        Object.assign(latest, normalized);
+        return true;
+      });
       mirrorEvents.push({ type: 'sync_snapshot' });
     }
 
@@ -1395,18 +1545,25 @@ export async function handleScheduledCron(
       const isCommuteDay = workBoundary.workMode === 'commute';
       const freshW = await fetchWeatherAndPressure(env, isCommuteDay);
       if (freshW && freshW.weatherInfo) {
+        const fetchedAtIso = formatJstIso(new Date());
         await Promise.all([
           setMemoryValue(env, 'weather_info', freshW.weatherInfo),
-          setMemoryValue(env, 'pressure_alert', freshW.pressureAlert)
+          setMemoryValue(env, 'pressure_alert', freshW.pressureAlert),
+          mutateFastState(
+            env,
+            (latest) => {
+              latest.weatherFetchedAt = fetchedAtIso;
+              refreshBriefingWeatherLine(
+                latest,
+                freshW.weatherInfo,
+                freshW.pressureAlert,
+                workBoundary.workMode
+              );
+              return true;
+            },
+            now
+          )
         ]);
-        fastState.weatherFetchedAt = formatJstIso(now);
-        refreshBriefingWeatherLine(
-          fastState,
-          freshW.weatherInfo,
-          freshW.pressureAlert,
-          workBoundary.workMode
-        );
-        await saveFastState(env, fastState);
         mirrorEvents.push(
           { type: 'set_memory', key: 'weather_info', value: freshW.weatherInfo },
           { type: 'set_memory', key: 'pressure_alert', value: freshW.pressureAlert },
@@ -1419,7 +1576,7 @@ export async function handleScheduledCron(
         buildListsSnapshot(env, memory, now),
         getLogicalTodayLogs(env, now)
       ]);
-      fastState.aiDeck = await generateAiDeck(env, {
+      const freshAiDeck = await generateAiDeck(env, {
         reason: 'evening_batch',
         now,
         memory,
@@ -1432,8 +1589,15 @@ export async function handleScheduledCron(
         todayLogsText: buildCondensedLogsFromArray(todayLogs),
         useFlashModel: false
       });
-      fastState.listCache = lists;
-      await saveFastState(env, fastState);
+      await mutateFastState(
+        env,
+        (latest) => {
+          latest.aiDeck = freshAiDeck;
+          latest.listCache = lists;
+          return true;
+        },
+        now
+      );
       mirrorEvents.push({ type: 'sync_snapshot' });
     }
 
@@ -1452,12 +1616,22 @@ export async function handleScheduledCron(
         const mb = (dbBytes / (1024 * 1024)).toFixed(1);
         const warnLine = `⚠️ D1容量が400MBを超えました（現在 ${mb}MB / 上限 500MB）。ログ整理をご検討ください`;
         console.warn('[Cron] ' + warnLine);
-        const fsNow = await loadFastState(env, now);
-        if (fsNow.dailyBriefing && Array.isArray(fsNow.dailyBriefing.lines) && !fsNow.dailyBriefing.lines.includes(warnLine)) {
-          fsNow.dailyBriefing.lines.unshift(warnLine);
-          fsNow.dailyBriefing.dismissed = false;
-          await saveFastState(env, fsNow);
-        }
+        await mutateFastState(
+          env,
+          (latest) => {
+            if (
+              latest.dailyBriefing &&
+              Array.isArray(latest.dailyBriefing.lines) &&
+              !latest.dailyBriefing.lines.includes(warnLine)
+            ) {
+              latest.dailyBriefing.lines.unshift(warnLine);
+              latest.dailyBriefing.dismissed = false;
+              return true;
+            }
+            return false;
+          },
+          now
+        );
       }
     } catch (sizeErr) {
       console.warn('[Cron] D1 size check warning:', sizeErr instanceof Error ? sizeErr.message : String(sizeErr));

@@ -1,5 +1,6 @@
 import {
   apiCompleteAction,
+  apiDeleteChatLog,
   apiDismissCardToday,
   apiFlushOutboxBatch,
   apiGetHomeBootstrap,
@@ -27,7 +28,8 @@ const API_HANDLERS: Record<string, ApiHandler> = {
   apiMutateListItem,
   apiFlushOutboxBatch,
   apiRefreshDeck,
-  apiImportFromSheets
+  apiImportFromSheets,
+  apiDeleteChatLog
 };
 
 export default {

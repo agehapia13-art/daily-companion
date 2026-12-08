@@ -1499,7 +1499,7 @@ export async function handleChatStream(
         aiReply: loggedAiReply,
         metaJson: JSON.stringify(logMeta)
       };
-      await appendLog(env, logEntry);
+      const insertedLogId = await appendLog(env, logEntry);
 
       mirrorEvents.unshift({ type: 'append_log', entry: logEntry });
       if (dbMutated) {
@@ -1517,6 +1517,8 @@ export async function handleChatStream(
         imageUrl,
         time: hhmm,
         nowStr,
+        timestampStr: nowStr,
+        logId: insertedLogId,
         lists,
         state: latestFastState,
         deck,

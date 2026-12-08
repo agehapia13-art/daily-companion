@@ -6,6 +6,7 @@ import {
   applyInputStockActions,
   applyTaskActions,
   buildListsSnapshot,
+  deleteLogByIdOrTimestamp,
   ensureLogicalDayBoundary,
   getInputStockList,
   getLogicalTodayLogs,
@@ -153,6 +154,7 @@ function buildChatLogEntryObject(entry: {
 
   return {
     id: entry.id || 'LOG_' + tsStr,
+    logId: Number(entry.id) || 0,
     time: hhmm,
     timestampStr: tsStr,
     userText,
@@ -377,8 +379,9 @@ async function executeCompleteSessionCore(
     aiReply: aiReplyStr
   };
 
+  let insertedLogId = 0;
   try {
-    await appendLog(env, logEntry);
+    insertedLogId = await appendLog(env, logEntry);
     mirrorEvents.push({ type: 'append_log', entry: logEntry });
   } catch (logErr) {
     console.error('完了ログ追記エラー:', logErr instanceof Error ? logErr.message : String(logErr));
@@ -391,6 +394,7 @@ async function executeCompleteSessionCore(
     imageUrl: photoUrl,
     aiReply: aiReplyStr
   });
+  addedChatMessage.logId = insertedLogId;
 
   return { notices, addedChatMessage, mirrorEvents, applyFastStatePatch };
 }
@@ -1278,6 +1282,46 @@ export async function apiImportFromSheets(
   return {
     authorized: true,
     imported
+  };
+}
+
+export async function apiDeleteChatLog(
+  env: Env,
+  ctx: ExecutionContext,
+  authKey: string,
+  payload?: { logId?: number; timestampStr?: string; userText?: string }
+) {
+  if (!verifyDashboardAccess(env, authKey)) {
+    return unauthorizedPayload();
+  }
+
+  const deleted = await deleteLogByIdOrTimestamp(env, payload || {});
+  if (!deleted) {
+    const latestState = await loadFastState(env, new Date());
+    return {
+      authorized: true,
+      deleted: false,
+      deletedId: 0,
+      state: latestState
+    };
+  }
+
+  const latestFastState = await mutateFastState(env, () => true, new Date());
+  ctx.waitUntil(
+    mirrorToSheets(env, [
+      {
+        type: 'delete_log',
+        timestampStr: deleted.timestampStr,
+        message: deleted.message
+      }
+    ])
+  );
+
+  return {
+    authorized: true,
+    deleted: true,
+    deletedId: deleted.id,
+    state: latestFastState
   };
 }
 

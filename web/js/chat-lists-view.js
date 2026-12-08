@@ -4,6 +4,10 @@
 
 function switchTab(next) {
   state.tab = next;
+  if (next !== 'talk') {
+    state.selectedChatMsgId = null;
+    state.confirmingChatDeleteId = null;
+  }
   renderNav();
   if (next === 'home') renderHome();
   if (next === 'talk') {
@@ -82,6 +86,9 @@ function renderChat() {
     return;
   }
 
+  var workersMode = typeof isWorkersApiUrl === 'function' && isWorkersApiUrl();
+  var trashSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>';
+
   var html = state.messages.map(function(m) {
     if (m.isError) {
       return (
@@ -98,11 +105,19 @@ function renderChat() {
       );
     }
 
+    var isStream = String(m.id || '').indexOf('STREAM_') === 0;
+    var canDelete = workersMode && !isStream && !state.isSending;
+    var isSelected = canDelete && state.selectedChatMsgId === m.id;
+    var isConfirming = isSelected && state.confirmingChatDeleteId === m.id;
+    var hasDbMutation = Array.isArray(m.badges) && m.badges.length > 0;
+    var tapAttr = canDelete ? ' onclick="handleChatBubbleTap(event,\'' + escapeJsAttr(m.id) + '\')"' : '';
+    var bubCls = canDelete ? 'bubble is-deletable' : 'bubble';
+
     var parts = [];
     var userImgs = (Array.isArray(m.imageUrls) && m.imageUrls.length > 0) ? m.imageUrls : (m.localPhotoUrl ? [m.localPhotoUrl] : []);
     if (m.userText || userImgs.length > 0) {
       var imgHtml = userImgs.map(function(u) {
-        return '<img src="' + escapeHtml(u) + '" class="bubble-photo" alt="画像" onclick="openImageLightbox(\'' + escapeJsAttr(u) + '\')" />';
+        return '<img src="' + escapeHtml(u) + '" class="bubble-photo" alt="画像" onclick="event.stopPropagation();openImageLightbox(\'' + escapeJsAttr(u) + '\')" />';
       }).join('');
       var uTextHtml = '';
       if (Array.isArray(m.tokens) && m.tokens.length > 0) {
@@ -116,8 +131,8 @@ function renderChat() {
       }
       var reactHtml = m.reactionEmoji ? '<span class="reaction-chip">' + escapeHtml(m.reactionEmoji) + '</span>' : '';
       parts.push(
-        '<div class="bubble-wrap user fade-in">' +
-          '<div class="bubble">' + imgHtml + (uTextHtml ? '<div>' + uTextHtml + '</div>' : '') + '</div>' +
+        '<div class="bubble-wrap user fade-in' + (isSelected ? ' is-selected' : '') + '">' +
+          '<div class="' + bubCls + '"' + tapAttr + '>' + imgHtml + (uTextHtml ? '<div>' + uTextHtml + '</div>' : '') + '</div>' +
           reactHtml +
           (m.time ? '<div class="bubble-time">' + escapeHtml(m.time) + '</div>' : '') +
         '</div>'
@@ -132,12 +147,12 @@ function renderChat() {
         : '';
       var docsHtml = (m.docLinks && m.docLinks.length > 0)
         ? '<div class="doc-links-row">' + m.docLinks.map(function(dl) {
-            return '<a href="' + escapeHtml(dl.url) + '" target="_blank" rel="noopener noreferrer" class="doc-link-btn"><span>📄 ' + escapeHtml(dl.label) + '</span><span>↗</span></a>';
+            return '<a href="' + escapeHtml(dl.url) + '" target="_blank" rel="noopener noreferrer" class="doc-link-btn" onclick="event.stopPropagation()"><span>📄 ' + escapeHtml(dl.label) + '</span><span>↗</span></a>';
           }).join('') + '</div>'
         : '';
       parts.push(
-        '<div class="bubble-wrap ai fade-in">' +
-          '<div class="bubble">' +
+        '<div class="bubble-wrap ai fade-in' + (isSelected ? ' is-selected' : '') + '">' +
+          '<div class="' + bubCls + '"' + tapAttr + '>' +
             (m.aiText ? '<div>' + linkifyEscapedText(m.aiText) + '</div>' : '') +
             badgesHtml +
             docsHtml +
@@ -145,6 +160,33 @@ function renderChat() {
           (m.time ? '<div class="bubble-time">' + escapeHtml(m.time) + '</div>' : '') +
         '</div>'
       );
+    }
+
+    if (isSelected) {
+      if (isConfirming) {
+        var noteText = hasDbMutation
+          ? '会話履歴（D1・シート）から削除されます。※すでに反映済みのタスクやハビッツ等のDB変更自体は元に戻りません。'
+          : '会話履歴（D1・シート）からこの1往復を削除します（次のAI会話や深夜の日報にも残りません）。';
+        parts.push(
+          '<div class="chat-undo-confirm fade-in" onclick="event.stopPropagation()">' +
+            '<div class="chat-undo-confirm-title">このやり取りを履歴から削除しますか？</div>' +
+            '<div class="chat-undo-confirm-note">' + escapeHtml(noteText) + '</div>' +
+            '<div class="chat-undo-confirm-actions">' +
+              '<button type="button" class="btn-soft" style="padding:8px 14px;font-size:12.5px;" onclick="closeChatMsgActions(event)">キャンセル</button>' +
+              '<button type="button" class="btn-danger-glass" onclick="executeDeleteChatMsg(event,\'' + escapeJsAttr(m.id) + '\')">削除する</button>' +
+            '</div>' +
+          '</div>'
+        );
+      } else {
+        parts.push(
+          '<div class="chat-msg-action-bar fade-in" onclick="event.stopPropagation()">' +
+            '<button type="button" class="chat-undo-pill" onclick="openChatDeleteConfirm(event,\'' + escapeJsAttr(m.id) + '\')">' +
+              trashSvg + '<span>このやり取りを取り消す</span>' +
+            '</button>' +
+            '<button type="button" class="chat-undo-close-pill" onclick="closeChatMsgActions(event)">閉じる</button>' +
+          '</div>'
+        );
+      }
     }
     return parts.join('');
   }).join('');
@@ -159,6 +201,78 @@ function renderChat() {
     html += '<div class="bubble-wrap ai fade-in"><div class="thinking-row" style="display:inline-flex;align-items:center;"><div class="thinking-bubble"><span class="thinking-dot"></span><span class="thinking-dot"></span><span class="thinking-dot"></span></div>' + statusHtml + '</div></div>';
   }
   list.innerHTML = html;
+}
+
+function handleChatBubbleTap(ev, msgId) {
+  if (ev && ev.target && ev.target.closest && ev.target.closest('a, img, button')) {
+    return;
+  }
+  if (state.isSending || !(typeof isWorkersApiUrl === 'function' && isWorkersApiUrl())) return;
+  if (state.selectedChatMsgId === msgId) {
+    state.selectedChatMsgId = null;
+    state.confirmingChatDeleteId = null;
+  } else {
+    state.selectedChatMsgId = msgId;
+    state.confirmingChatDeleteId = null;
+  }
+  renderChat();
+}
+
+function openChatDeleteConfirm(ev, msgId) {
+  if (ev) ev.stopPropagation();
+  state.confirmingChatDeleteId = msgId;
+  renderChat();
+}
+
+function closeChatMsgActions(ev) {
+  if (ev) ev.stopPropagation();
+  state.selectedChatMsgId = null;
+  state.confirmingChatDeleteId = null;
+  renderChat();
+}
+
+function executeDeleteChatMsg(ev, msgId) {
+  if (ev) ev.stopPropagation();
+  if (state.isSending) return;
+  var idx = -1;
+  var target = null;
+  for (var i = 0; i < (state.messages || []).length; i++) {
+    if (state.messages[i] && state.messages[i].id === msgId) {
+      idx = i;
+      target = state.messages[i];
+      break;
+    }
+  }
+  if (!target) return;
+
+  state.messages.splice(idx, 1);
+  state.selectedChatMsgId = null;
+  state.confirmingChatDeleteId = null;
+  saveLocalSnapshot();
+  renderChat();
+
+  runMutationApi('apiDeleteChatLog', state.authKey, {
+    logId: Number(target.logId) || 0,
+    timestampStr: target.timestampStr || '',
+    userText: target.userText || ''
+  })
+    .then(function(res) {
+      if (!res || !res.authorized) {
+        throw new Error((res && res.error) ? res.error : '取り消しに失敗しました');
+      }
+      if (res.state) {
+        applyServerStatePayload(res);
+      }
+      saveLocalSnapshot();
+      showToast('やり取りを取り消しました');
+    })
+    .catch(function() {
+      var insertPos = Math.min(idx, state.messages.length);
+      state.messages.splice(insertPos, 0, target);
+      saveLocalSnapshot();
+      renderChat();
+      showToast('取り消しに失敗しました');
+    });
 }
 
 function scrollToChatBottom() {
@@ -262,6 +376,8 @@ function finalizeChatResponse(msgObj, res, fallbackAiText) {
   msgObj.badges = Array.isArray(res.badges) ? res.badges : [];
   msgObj.docLinks = Array.isArray(res.docLinks) ? res.docLinks : [];
   msgObj.time = res.time || msgObj.time || '';
+  if (res.logId) msgObj.logId = Number(res.logId);
+  if (res.timestampStr || res.nowStr) msgObj.timestampStr = res.timestampStr || res.nowStr;
   if (Array.isArray(res.imageUrls) && res.imageUrls.length > 0) {
     msgObj.imageUrls = res.imageUrls;
   } else if (res.imageUrl) {

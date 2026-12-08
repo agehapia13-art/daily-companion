@@ -1,6 +1,6 @@
 # 📐 Companion Cockpit (Daily Companion v2) — システム全体設計仕様書
 
-> **最終更新**: 2026-12-08 21:11 JST
+> **最終更新**: 2026-12-08 23:18 JST
 
 本仕様書は、[GRAND_DESIGN.md](GRAND_DESIGN.md) の思想に基づき構築する **マイコックピット（Companion Cockpit v2 / 旧称: 生活伴走システム）** の全体像・アーキテクチャ・画面仕様・データモデル・API・AI稼働設計・外部連携・運用仕様を定義する。PWA アプリ名（`manifest.json`）・`<title>`・プロンプト内の自称は **「マイコックピット」**（コックピット計器モチーフのベクターアイコン）に統一する。
 
@@ -356,6 +356,7 @@ GAS の時間主導トリガーは以下の3本とし、論理日境界は従来
 | **5** | `apiSendChat` | `(authKey, messagePayload)` | `{ text, plainText, referencedPills, photoBase64?, mimeType? }` を処理。画像があれば Drive 保存＋Gemini マルチモーダル解析。DB操作（見込み時間編集含む）・状態更新・必要時 `aiDeck` 再編成・`logs` 追記 | `{ authorized, mode: 'reaction'|'reply', reactionEmoji, replyText, badges, docLinks, imageUrl, lists, state }` |
 | **6** | `apiMutateListItem` | `(authKey, mutation)` | Lists タブからの即時変更（現状 `Shopping` の購入済/未買トグル `{ kind: 'shopping', rowIndex, done }`）を実行し `listCache` 更新 | `{ authorized, lists }` |
 | **7** | `apiRefreshDeck` | `(authKey, excludeIds, options?)` | `options.mode === 'append'` 時は既存 `aiDeck` を保持したまま新規候補を末尾へ追記（`isLowMode` 対応）。通常時は新規候補を生成して再編成 | `{ authorized, aiDeck, deck }` |
+| **8** | `apiDeleteChatLog` | `(authKey, { logId, timestampStr, userText? })` | Workers + D1 専用。`sender !== 'system'` の対象会話ログ1往復を D1 `logs` から削除し、`fast_state.revision` を更新した上でスプレッドシート `logs` の該当行も非同期削除（DB変更の巻き戻しは行わない） | `{ authorized, deleted, deletedId, state }` |
 
 ---
 
@@ -430,3 +431,4 @@ GAS の時間主導トリガーは以下の3本とし、論理日境界は従来
 - **2026-12-05 09:53**: `2026-12-05 09:46〜09:50` の回答無限生成再発（`maxOutputTokens: 4096` 到達→JSON破損→未ログエラー）を受け、D1 および Google スプレッドシートの `memory.thinking_level` を `'low'` → `'medium'` へ変更。あわせてスプレッドシート側でプロンプト断片により破損していた `memory.backend_model` を `'3.5-lite'` へ修復（D1・シート同期）。
 - **2026-12-05 16:46**: `2026-12-05 09:42:57〜09:42:59` に起床完了（`op_1796431379442_sgt4pa`）直後へ復帰時 `apiGetHomeBootstrap` の遅延天気取得結果が上書きされ、就寝タイマーおよび前日 `lastAction` が復活する事象（D1 `fast_state` Lost Update）が発生したため、①`workers/src/db.ts` に `revision` CAS（Compare-And-Swap）＋自動リトライ付きの `mutateFastState` を導入（無条件上書き `saveFastState` を廃止）、②`workers/src/api-core.ts` および `workers/src/chat.ts` の全 `fastState` 更新箇所を「重い外部 I/O（天気取得・Gemini デッキ生成・Drive 保存等）を先行実行し、`mutateFastState` で最新行に対し担当フィールドのみをパッチ適用」する方式へ統一。
 - **2026-12-08 21:11**: `2026-12-08 19:44:16`（`logs.id=2424`）・`19:44:55`（`logs.id=2425`）の Habits（`cycle_stamps`）更新空振りおよび応答文ループ崩壊を修正。①`CHAT_RESPONSE_SCHEMA`（`workers/src/prompts.ts`, `src/Prompts.js`）の `memory_updates` および全子プロパティに `description` と `propertyOrdering` を追加し、`prompt_db` へ Habits 更新契約・見出し表記統一を反映（`prompt_core` も D1/Workers/GAS 間で統一）。②`workers/src/db.ts` の `updateCycleStampsSafely` へキー括弧・経過日数注記除去の名寄せおよび日付正規化を追加。③`workers/src/utils.ts` へ `buildCondensedLogsFromArray` を共通抽出し、直近4件の `aiReply` も 200 文字上限で切り詰めて異常長文の次ターン連鎖を遮断（D1・スプレッドシートのプロンプト同期含む）。
+- **2026-12-08 23:18**: チャット取り消し機能（1往復ログ削除）を実装（`dc-pwa-v55`）。①Workers/D1 側に `appendLog` の `last_row_id` 返却・`deleteLogByIdOrTimestamp`（`workers/src/db.ts`）、`apiDeleteChatLog`（`workers/src/api-core.ts`, `workers/src/index.ts`）、`logId`/`timestampStr` の返却（`workers/src/chat.ts`, `workers/src/api-core.ts`）、スプレッドシート行削除ミラー `delete_log`（`workers/src/sheets-mirror.ts`）を追加。②PWA 側（`web/js/state-api.js`, `web/js/chat-lists-view.js`, `web/styles.css`）に吹き出しタップ開閉式「このやり取りを取り消す」UI、DB変更あり/なしに応じたインライン2段階確認カード、楽観的削除・失敗時復元を実装（DB変更の自動巻き戻しは行わない設計）。

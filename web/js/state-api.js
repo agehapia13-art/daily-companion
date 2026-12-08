@@ -68,6 +68,8 @@ var state = {
   openSwipeId: null,
   lists: { tasks: [], shopping: [], stock: [], habits: [] },
   messages: [],
+  selectedChatMsgId: null,
+  confirmingChatDeleteId: null,
   pendingChatPhoto: null,
   failedPayloads: {},
   savedRange: null,

@@ -4,6 +4,7 @@ import { formatJstDateTime, formatJstIso } from './utils';
 
 export type MirrorEvent =
   | { type: 'append_log'; entry: LogEntry }
+  | { type: 'delete_log'; timestampStr: string; message: string }
   | { type: 'sync_snapshot' }
   | { type: 'set_memory'; key: string; value: string };
 
@@ -121,6 +122,61 @@ async function appendLogToSheet(
     method: 'POST',
     body: JSON.stringify({
       values: [formatLogRowForSheet(entry)]
+    })
+  });
+}
+
+async function deleteLogFromSheet(
+  accessToken: string,
+  spreadsheetId: string,
+  timestampStr: string,
+  message: string
+): Promise<void> {
+  const tsTarget = String(timestampStr || '').trim();
+  const msgTarget = String(message || '').trim();
+  if (!tsTarget) return;
+
+  const metaUrl = `${SHEETS_API_BASE}/${spreadsheetId}?fields=${encodeURIComponent('sheets(properties(sheetId,title))')}`;
+  const metaData = await sheetsFetch(accessToken, metaUrl, { method: 'GET' });
+  const sheetsList: any[] = Array.isArray(metaData.sheets) ? metaData.sheets : [];
+  const logsSheet = sheetsList.find((s) => s?.properties?.title === 'logs');
+  const sheetId = logsSheet?.properties?.sheetId;
+  if (sheetId === undefined || sheetId === null) return;
+
+  const valuesUrl = `${SHEETS_API_BASE}/${spreadsheetId}/values/${encodeURIComponent('logs!A:C')}`;
+  const valuesData = await sheetsFetch(accessToken, valuesUrl, { method: 'GET' });
+  const rows: string[][] = Array.isArray(valuesData.values) ? valuesData.values : [];
+
+  let targetRowIndex = -1;
+  const prefix = msgTarget ? msgTarget.slice(0, 30) : '';
+  for (let i = rows.length - 1; i >= 1; i--) {
+    const rowTs = String(rows[i]?.[0] || '').trim();
+    if (rowTs !== tsTarget) continue;
+    const rowMsg = String(rows[i]?.[2] || '').trim();
+    if (!msgTarget || rowMsg === msgTarget || (prefix && rowMsg.startsWith(prefix))) {
+      targetRowIndex = i;
+      break;
+    }
+  }
+
+  if (targetRowIndex < 1) return;
+
+  const batchUrl = `${SHEETS_API_BASE}/${spreadsheetId}:batchUpdate`;
+  await sheetsFetch(accessToken, batchUrl, {
+    method: 'POST',
+    body: JSON.stringify({
+      requests: [
+        {
+          deleteDimension: {
+            range: {
+              sheetId,
+              dimension: 'ROWS',
+              startIndex: targetRowIndex,
+              endIndex: targetRowIndex + 1
+            }
+          }
+        }
+      ]
     })
   });
 }
@@ -389,6 +445,8 @@ export async function mirrorToSheets(
     for (const ev of events) {
       if (ev.type === 'append_log') {
         await appendLogToSheet(accessToken, spreadsheetId, ev.entry);
+      } else if (ev.type === 'delete_log') {
+        await deleteLogFromSheet(accessToken, spreadsheetId, ev.timestampStr, ev.message);
       } else if (ev.type === 'sync_snapshot') {
         hasSyncSnapshot = true;
       } else if (ev.type === 'set_memory') {

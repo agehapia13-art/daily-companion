@@ -591,9 +591,9 @@ export async function getLogicalTodayLogs(env: Env, now: Date = new Date()): Pro
   }));
 }
 
-export async function appendLog(env: Env, entry: LogEntry): Promise<void> {
+export async function appendLog(env: Env, entry: LogEntry): Promise<number> {
   const ts = entry.timestampStr || formatJstDateTime();
-  await env.DB.prepare(
+  const res = await env.DB.prepare(
     `INSERT INTO logs (timestamp_str, sender, message, image_url, ai_reply, meta_json)
      VALUES (?, ?, ?, ?, ?, ?)`
   )
@@ -606,6 +606,43 @@ export async function appendLog(env: Env, entry: LogEntry): Promise<void> {
       entry.metaJson || ''
     )
     .run();
+  return Number(res.meta?.last_row_id) || 0;
+}
+
+export async function deleteLogByIdOrTimestamp(
+  env: Env,
+  target: { logId?: number; timestampStr?: string; userText?: string }
+): Promise<{ id: number; timestampStr: string; message: string } | null> {
+  const logId = Number(target.logId) || 0;
+  const timestampStr = String(target.timestampStr || '').trim();
+
+  let row: { id: number; timestamp_str: string; message: string } | null = null;
+  if (logId > 0) {
+    row = await env.DB.prepare(
+      "SELECT id, timestamp_str, message FROM logs WHERE id = ? AND sender != 'system' LIMIT 1"
+    )
+      .bind(logId)
+      .first<{ id: number; timestamp_str: string; message: string }>();
+  }
+
+  if (!row && timestampStr) {
+    row = await env.DB.prepare(
+      "SELECT id, timestamp_str, message FROM logs WHERE timestamp_str = ? AND sender != 'system' ORDER BY id DESC LIMIT 1"
+    )
+      .bind(timestampStr)
+      .first<{ id: number; timestamp_str: string; message: string }>();
+  }
+
+  if (!row || !row.id) {
+    return null;
+  }
+
+  await env.DB.prepare('DELETE FROM logs WHERE id = ?').bind(row.id).run();
+  return {
+    id: Number(row.id),
+    timestampStr: String(row.timestamp_str || ''),
+    message: String(row.message || '')
+  };
 }
 
 export async function buildListsSnapshot(

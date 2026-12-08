@@ -39,6 +39,7 @@ import {
 } from './types';
 import {
   addDaysToYmd,
+  buildCondensedLogsFromArray,
   formatJstDateTime,
   formatJstIso,
   formatJstYmd,
@@ -68,39 +69,6 @@ function unauthorizedPayload() {
     authorized: false,
     error: '認証キーが正しくありません。設定画面からオーナー認証キーを確認してください。'
   };
-}
-
-function buildCondensedLogsFromArray(logsList: LogEntry[]): string {
-  if (!logsList || logsList.length === 0) return '';
-  const lines: string[] = [];
-  const valid = logsList.filter((l) => l && l.message && String(l.message).trim() !== '');
-  for (let i = 0; i < valid.length; i++) {
-    const l = valid[i];
-    const ts = String(l.timestampStr || '');
-    const hhmm = ts.length >= 16 ? ts.substring(11, 16) : '';
-    lines.push((hhmm ? `${hhmm} ` : '') + 'User: ' + String(l.message).trim());
-    if (l.aiReply && String(l.aiReply).trim()) {
-      const cleaned = String(l.aiReply)
-        .split('\n')
-        .filter((line) => {
-          const t = line.trim();
-          return (
-            t &&
-            !/^\[スタンプ:/.test(t) &&
-            !/^(📝|✅|🗑️|📅|🛒|🎬|🔄|📌)/.test(t)
-          );
-        })
-        .join(' ')
-        .trim();
-      if (cleaned) {
-        const isRecent = i >= valid.length - 4;
-        lines.push(
-          'AI: ' + (isRecent || cleaned.length <= 80 ? cleaned : cleaned.substring(0, 80) + '...')
-        );
-      }
-    }
-  }
-  return lines.join('\n');
 }
 
 function extractBadgesAndDocLinks(noticeLines: string[]): {

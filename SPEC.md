@@ -1,6 +1,6 @@
 # 📐 Companion Cockpit (Daily Companion v2) — システム全体設計仕様書
 
-> **最終更新**: 2026-12-05 16:46 JST
+> **最終更新**: 2026-12-08 21:11 JST
 
 本仕様書は、[GRAND_DESIGN.md](GRAND_DESIGN.md) の思想に基づき構築する **マイコックピット（Companion Cockpit v2 / 旧称: 生活伴走システム）** の全体像・アーキテクチャ・画面仕様・データモデル・API・AI稼働設計・外部連携・運用仕様を定義する。PWA アプリ名（`manifest.json`）・`<title>`・プロンプト内の自称は **「マイコックピット」**（コックピット計器モチーフのベクターアイコン）に統一する。
 
@@ -429,3 +429,4 @@ GAS の時間主導トリガーは以下の3本とし、論理日境界は従来
 - **2026-12-04 21:56**: `2026-12-04 12:47 / 21:34` の Chat ツール呼び出し欠落・暴走および追撃送信による誤完了を修正。①`CHAT_RESPONSE_SCHEMA`（`workers/src/prompts.ts`, `src/Prompts.js`）のルートに `propertyOrdering` を追加して画像要約・アクション配列を先、返答本文（`reply_text`）を後に配置し、言い逃げを構造的に防止。②`workers/src/chat.ts` に `maxOutputTokens: 4096` 上限を追加し、`workers/src/db.ts`（`applyTaskActions` `add`）で `title || new_title` フォールバックを追加（`thinking_level: 'low'` は維持）。③`web/js/chat-lists-view.js` の SSE `onDelta` で `state.isSending = false` へ早期解除していたバグを修正して `onDone`/`onError` まで送信ロックを維持し、`web/js/state-api.js` の `sendChatStream` に 60秒タイムアウトを追加（`dc-pwa-v54`）。
 - **2026-12-05 09:53**: `2026-12-05 09:46〜09:50` の回答無限生成再発（`maxOutputTokens: 4096` 到達→JSON破損→未ログエラー）を受け、D1 および Google スプレッドシートの `memory.thinking_level` を `'low'` → `'medium'` へ変更。あわせてスプレッドシート側でプロンプト断片により破損していた `memory.backend_model` を `'3.5-lite'` へ修復（D1・シート同期）。
 - **2026-12-05 16:46**: `2026-12-05 09:42:57〜09:42:59` に起床完了（`op_1796431379442_sgt4pa`）直後へ復帰時 `apiGetHomeBootstrap` の遅延天気取得結果が上書きされ、就寝タイマーおよび前日 `lastAction` が復活する事象（D1 `fast_state` Lost Update）が発生したため、①`workers/src/db.ts` に `revision` CAS（Compare-And-Swap）＋自動リトライ付きの `mutateFastState` を導入（無条件上書き `saveFastState` を廃止）、②`workers/src/api-core.ts` および `workers/src/chat.ts` の全 `fastState` 更新箇所を「重い外部 I/O（天気取得・Gemini デッキ生成・Drive 保存等）を先行実行し、`mutateFastState` で最新行に対し担当フィールドのみをパッチ適用」する方式へ統一。
+- **2026-12-08 21:11**: `2026-12-08 19:44:16`（`logs.id=2424`）・`19:44:55`（`logs.id=2425`）の Habits（`cycle_stamps`）更新空振りおよび応答文ループ崩壊を修正。①`CHAT_RESPONSE_SCHEMA`（`workers/src/prompts.ts`, `src/Prompts.js`）の `memory_updates` および全子プロパティに `description` と `propertyOrdering` を追加し、`prompt_db` へ Habits 更新契約・見出し表記統一を反映（`prompt_core` も D1/Workers/GAS 間で統一）。②`workers/src/db.ts` の `updateCycleStampsSafely` へキー括弧・経過日数注記除去の名寄せおよび日付正規化を追加。③`workers/src/utils.ts` へ `buildCondensedLogsFromArray` を共通抽出し、直近4件の `aiReply` も 200 文字上限で切り詰めて異常長文の次ターン連鎖を遮断（D1・スプレッドシートのプロンプト同期含む）。

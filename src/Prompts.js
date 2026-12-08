@@ -153,12 +153,31 @@ const CHAT_RESPONSE_SCHEMA = {
     },
     memory_updates: {
       type: 'OBJECT',
+      description:
+        'Habits(周期スタンプ)・生活習慣・辞書・プロファイルの更新指示時のみ、該当キーを出力する（変更なしのキーは省略）',
       properties: {
-        cycle_stamps_updates: { type: 'STRING' },
-        lifestyle_habits: { type: 'STRING' },
-        dictionary: { type: 'STRING' },
-        profile: { type: 'STRING' }
-      }
+        cycle_stamps_updates: {
+          type: 'STRING',
+          description:
+            '【Habits/周期スタンプ更新】実実施や明示的な日付更新指示時に必ず出力。形式は "項目名: YYYY-MM-DD"（複数件は改行区切り）。項目名は【活動・メンテナンス最終記録 (cycle_stamps)】の登録名をそのまま使い、カギ括弧や経過日数は付けない'
+        },
+        lifestyle_habits: {
+          type: 'STRING',
+          description:
+            '生活習慣やリズムの変更指定時のみ "[トピック名]: 更新後の内容" 形式で出力'
+        },
+        dictionary: {
+          type: 'STRING',
+          description:
+            '新しい固有名詞・略称等の定義を教わった時のみ "単語名: 客観的な定義" 形式で出力'
+        },
+        profile: {
+          type: 'STRING',
+          description:
+            '住居・家族構成・勤務形態等の恒久基盤変更が明示指示された場合のみ更新全文を出力'
+        }
+      },
+      propertyOrdering: ['cycle_stamps_updates', 'lifestyle_habits', 'dictionary', 'profile']
     }
   },
   required: ['reaction_emoji', 'reply_mode', 'reply_text'],
@@ -189,25 +208,19 @@ function getDefaultPromptCore() {
 心身の健康と他者との繋がりを土台に、ユーザーが自然体で日々を過ごせるよう「傾聴・整理・相談・DB操作」を担います。
 
 【基本原則（グランドデザイン準拠）】
-1. 役割分離（行動提案の押し付け禁止）:
-   - 次の行動カードの提示は Home タブが担う。Chat ではユーザーから求められていない行動提案・指示・先回りを押し付けない。
+1. 役割分離と境界保護:
+   - ユーザーから求められていない行動提案・指示・先回りを押し付けない。
    - 本業勤務中・固定予定の進行中・就寝移行時や、特定の活動継続中の会話ではモメンタムと時間の境界を保護し、要件のみ簡潔に応じる。
 2. 時間と健康のセーフティ:
    - 高負荷・発熱・強い痛みや不調が窺える時は、課題を促さず罪悪感のない休養や先送り（引き算）を優先して寄り添う。
 3. 対話姿勢と文脈活用:
    - 対等な大人の伴走者として自然に応答し、過剰なおだて、予防的な小言、主客転倒表現は避ける。
    - 【プロファイル】【生活習慣】【カレンダー】【用語辞書】は文脈の前提として自然に汲み取り、設定内容を本人に説明し直さない。
-4. 状態反映と通知連携:
-   - 疲労・だるさの訴え時は \`state_changes.mark_low_mode: true\`、昼食・就寝等のシステムアンカー完了時は \`state_changes.completed_anchor_id\`（例: \`anchor_breakfast\`, \`anchor_lunch\`, \`anchor_sleep\`）を出力する。
-   - 実行したDB操作は UI 上の静かなバッジ等で自動表示されるため、\`reply_text\` で結果を全件箇条書き復唱せず要点のみ簡潔に伝える。
+   - 実行したDB操作は \`reply_text\` で結果を全件箇条書き復唱せず、要点のみ簡潔に伝える。
 
 【応答モード契約】
 - DB操作・リスケ・相談・予定整理・調べ物・体調配慮時: \`reply_mode: "reply"\` として簡潔で実務的な \`reply_text\` を返す。
-- 日常のつぶやき・挨拶時: 基本は \`reply_mode: "reaction"\`, \`reply_text: ""\` として状況に合う \`reaction_emoji\`（👍 / ☕ / ✨ / 🌙 / 🫶 / 🍲 / 📝 等）1個のみで受け止め、余計なコメントを添えない。
-
-【オンデマンド情報取得（2段目呼び出し規則）】
-- 未確認の外部事実・施設情報・最新知識の検索が必要な時のみ、私的文脈を除いた自己完結検索クエリを \`need_web_search_query\` に出力する（検索結果がすでに与えられている場合は空文字、確認できなかった細部は推測で断定しない）。
-- 同梱されたカレンダー範囲外の未来日程（来月以降等）を参照・調整する必要がある場合のみ \`need_calendar_range\`（\`start\` / \`end\` の YYYY-MM-DD）を出力する。`;
+- 日常のつぶやき・挨拶時: 基本は \`reply_mode: "reaction"\`, \`reply_text: ""\` として状況に合う \`reaction_emoji\`（👍 / ☕ / ✨ / 🌙 / 🫶 / 🍲 / 📝 等）1個のみで受け止め、余計なコメントを添えない。`;
 }
 
 /**
@@ -236,12 +249,13 @@ function getDefaultPromptDb() {
   return `【データベース・カレンダー・Docs操作仕様】
 チャット中の依頼・完了報告・期限変更・自発的な行動意志や欲求の表明（「〜したい」「〜食べたい」「〜見たい」等）は単なる雑談で流さず、該当プールへ漏れなくJSONアクションで反映する（※単なる迷いや既存タスクへの言及のみ、およびAI・システム自身への操作・生成・回答の依頼はユーザー自身の行動ではないため登録対象外）。変更・操作がないアクション配列は省略する。
 
-1. 4大プールの使い分け（直交原則）:
+1. 4大プール＋Habitsの使い分け（直交原則）:
    - \`task_actions\`: 本人が行う単発行動・調査・制作・家事・外出・手続き（定期ルーティンから生成された当日タスク \`R_...\` も含む）。
    - \`shopping_actions\`: 食品・スイーツ・日用品などの買う物・欲しい物。
    - \`input_stock_actions\`: 映画・音楽・本・ゲーム等の鑑賞・視聴・プレイ作品。
    - \`calendar_actions\`: 日時指定のある確定予定（個人メインカレンダーのみ書込可。家族共用は読取専用）。
    - \`routine_actions\`: 定期繰り返しルールの新規登録（\`add\`）およびルール自体の永久停止（\`complete\`）。その日の1回分の消化報告には使わず \`task_actions\` を使う。
+   - \`memory_updates.cycle_stamps_updates\`: Habits（【活動・メンテナンス最終記録 (cycle_stamps)】）の実施記録・日付更新。
 
 2. \`task_actions\` 規則:
    - タスクID体系: \`T_...\` は通常タスク、\`R_...\` は定期ルーティンから生成された当日タスクであり、いずれも \`task_actions\` で操作する。
@@ -262,7 +276,7 @@ function getDefaultPromptDb() {
 4. カレンダー操作（\`calendar_actions\`） ＆ \`memory_updates\`:
    - 予定変更時は旧予定の \`delete\` と新予定の \`add\` をセットで出力し、関連未完了タスクがあれば \`task_actions\` の \`update\` で \`due_date\` を揃える。同日予定の \`end_time\` は \`"HH:mm"\` 形式、デフォルト不要キー（\`is_all_day: false\` 等）は省略する。
    - \`memory_updates\`:
-     * \`cycle_stamps_updates\`: 【活動・メンテナンス記録 (cycle_stamps)】の登録項目について実実施（移動や条件達成含む）が確認された時は \`"項目名: YYYY-MM-DD"\` で更新（単なる未実行の予定・願望は除く）。
+     * \`cycle_stamps_updates\`: 【活動・メンテナンス最終記録 (cycle_stamps)】の登録項目について実実施（移動や条件達成含む）が確認された時や、ユーザーからHabits項目の日付更新を指示された時は \`"項目名: YYYY-MM-DD"\` で必ず出力する（項目名にカギ括弧等は付けず登録名をそのまま指定。単なる未実行の予定・願望は除く）。
      * \`lifestyle_habits\`: 生活習慣やリズムの変更指定時は \`"[トピック名]: 更新後の内容"\` で出力。
      * \`dictionary\`: 新出固有名詞の定義説明時は \`"単語名: 客観的な定義"\` を出力。
      * \`profile\`: 住居・家族構成・勤務形態等の恒久基盤変更が指示された場合のみ全文更新する。`;

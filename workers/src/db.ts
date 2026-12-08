@@ -1058,14 +1058,47 @@ export async function applyRoutineActions(env: Env, actions: any[]): Promise<str
   return notices;
 }
 
+function normalizeCycleStampKey(rawKey: string): string {
+  let k = String(rawKey || '')
+    .replace(/^[・\-\*\s]+/, '')
+    .trim();
+  // 前後のカギ括弧・引用符を外す（例: 「音楽を聴く」 -> 音楽を聴く）
+  k = k.replace(/^[「『"']+|[」』"']+$/g, '').trim();
+  // 末尾に経過日数などの状態注記が付いた場合は取り除く（項目名自体の括弧は保持）
+  k = k.replace(/\s*[（(](?:\d+日前|今日|未着手)[)）]\s*$/g, '').trim();
+  return k;
+}
+
+function normalizeCycleStampDateValue(rawVal: string): string {
+  const val = String(rawVal || '').trim();
+  const m = val.match(/(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/);
+  if (m) {
+    return `${m[1]}-${pad2(parseInt(m[2], 10))}-${pad2(parseInt(m[3], 10))}`;
+  }
+  return val;
+}
+
 export async function updateCycleStampsSafely(env: Env, updates: string[]): Promise<string[]> {
-  const updatesText = Array.isArray(updates) ? updates.join('\n') : String(updates || '');
-  if (!updatesText.trim()) return [];
+  let updatesText = Array.isArray(updates) ? updates.join('\n') : String(updates || '');
+  updatesText = updatesText.trim();
+  if (!updatesText) return [];
+
+  // 万が一 JSON 配列文字列で渡された場合も展開して扱う
+  if (updatesText.startsWith('[') && updatesText.endsWith(']')) {
+    try {
+      const arr = JSON.parse(updatesText);
+      if (Array.isArray(arr)) {
+        updatesText = arr.map((x) => String(x || '').trim()).filter(Boolean).join('\n');
+      }
+    } catch {
+      // 通常のテキストとしてそのまま処理
+    }
+  }
 
   const currentMemory = await getMemory(env);
   const existingRaw = (currentMemory.cycle_stamps || '').trim();
 
-  const parseEntries = (text: string) => {
+  const parseEntries = (text: string, normalizeKey: boolean) => {
     const map: Record<string, string> = {};
     const order: string[] = [];
     const lines = text
@@ -1076,9 +1109,11 @@ export async function updateCycleStampsSafely(env: Env, updates: string[]): Prom
     for (const line of lines) {
       const m = line.match(/^([^:：]+)[：:]\s*(.+)$/);
       if (m) {
-        const key = m[1].replace(/^[・\-\s]+/, '').trim();
-        const val = m[2].trim();
-        if (key) {
+        const key = normalizeKey
+          ? normalizeCycleStampKey(m[1])
+          : m[1].replace(/^[・\-\s]+/, '').trim();
+        const val = normalizeKey ? normalizeCycleStampDateValue(m[2]) : m[2].trim();
+        if (key && val) {
           if (!Object.prototype.hasOwnProperty.call(map, key)) {
             order.push(key);
           }
@@ -1089,18 +1124,29 @@ export async function updateCycleStampsSafely(env: Env, updates: string[]): Prom
     return { map, order };
   };
 
-  const existing = parseEntries(existingRaw);
-  const incoming = parseEntries(updatesText);
+  const existing = parseEntries(existingRaw, false);
+  const incoming = parseEntries(updatesText, true);
+
+  // 正規化キーから既存キーへの名寄せマップ
+  const normalizedToExistingKey: Record<string, string> = {};
+  for (const ek of existing.order) {
+    const nk = normalizeCycleStampKey(ek);
+    if (nk && !normalizedToExistingKey[nk]) {
+      normalizedToExistingKey[nk] = ek;
+    }
+  }
 
   const updatedEntries: string[] = [];
   for (const k of incoming.order) {
-    if (!Object.prototype.hasOwnProperty.call(existing.map, k)) {
-      existing.order.push(k);
-      updatedEntries.push(`${k}: ${incoming.map[k]}`);
-    } else if (existing.map[k] !== incoming.map[k]) {
-      updatedEntries.push(`${k}: ${incoming.map[k]}`);
+    const targetKey = normalizedToExistingKey[k] || k;
+    if (!Object.prototype.hasOwnProperty.call(existing.map, targetKey)) {
+      existing.order.push(targetKey);
+      normalizedToExistingKey[k] = targetKey;
+      updatedEntries.push(`${targetKey}: ${incoming.map[k]}`);
+    } else if (existing.map[targetKey] !== incoming.map[k]) {
+      updatedEntries.push(`${targetKey}: ${incoming.map[k]}`);
     }
-    existing.map[k] = incoming.map[k];
+    existing.map[targetKey] = incoming.map[k];
   }
 
   if (updatedEntries.length === 0) {

@@ -1,3 +1,5 @@
+import { LogEntry } from './types';
+
 export const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
 
 /**
@@ -170,4 +172,41 @@ export function unauthorizedResponse(): Response {
       error: '認証キーが正しくありません。設定画面からオーナー認証キーを確認してください。'
     }
   });
+}
+
+/**
+ * ログ配列をコンテキスト注入用の要約テキストへ整形する。
+ * 直近4件でも異常長文・ループ出力の連鎖を防ぐため最大200文字に制限する。
+ */
+export function buildCondensedLogsFromArray(logsList: LogEntry[]): string {
+  if (!logsList || logsList.length === 0) return '';
+  const lines: string[] = [];
+  const valid = logsList.filter((l) => l && l.message && String(l.message).trim() !== '');
+  for (let i = 0; i < valid.length; i++) {
+    const l = valid[i];
+    const ts = String(l.timestampStr || '');
+    const hhmm = ts.length >= 16 ? ts.substring(11, 16) : '';
+    lines.push((hhmm ? `${hhmm} ` : '') + 'User: ' + String(l.message).trim());
+    if (l.aiReply && String(l.aiReply).trim()) {
+      const cleaned = String(l.aiReply)
+        .split('\n')
+        .filter((line) => {
+          const t = line.trim();
+          return (
+            t &&
+            !/^\[スタンプ:/.test(t) &&
+            !/^(📝|✅|🗑️|📅|🛒|🎬|🔄|📌)/.test(t)
+          );
+        })
+        .join(' ')
+        .trim();
+      if (cleaned) {
+        const maxLen = i >= valid.length - 4 ? 200 : 80;
+        lines.push(
+          'AI: ' + (cleaned.length <= maxLen ? cleaned : cleaned.substring(0, maxLen) + '...')
+        );
+      }
+    }
+  }
+  return lines.join('\n');
 }

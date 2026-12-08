@@ -10,6 +10,7 @@
 ## 📚 ドキュメント・設計資産
 - [GRAND_DESIGN.md](GRAND_DESIGN.md) — 最上位憲章（思想定義）
 - [SPEC.md](SPEC.md) — Daily Companion v2 設計仕様書（二層State・コード/AI境界・03:00/05:00/17:00バッチ・7 API・Chat 1段構成・PWA UI/UX）
+- [MAINTENANCE_PLAN.md](MAINTENANCE_PLAN.md) — 技術負債・重複・旧v1データ等の段階的メンテナンス計画
 - [AGENTS.md](AGENTS.md) — AIエージェント行動憲章 ＆ 思考原則
 - [.agent/rules/prompt-architecture.md](.agent/rules/prompt-architecture.md) — プロンプト設計・分離原則・Prefix Cache ルール
 - [.agent/skills/companion-prompt-optimizer/SKILL.md](.agent/skills/companion-prompt-optimizer/SKILL.md) — プロンプト監査・最適化スキル

@@ -6,8 +6,6 @@
   "scripts": {
     "check": "node -e 'const fs=require(\"fs\"), {execSync}=require(\"child_process\"); fs.readdirSync(\"src\").filter(f=>f.endsWith(\".js\")).forEach(f=>execSync(`node -c src/${f}`)); fs.readdirSync(\"web/js\").filter(f=>f.endsWith(\".js\")).forEach(f=>execSync(`node -c web/js/${f}`)); execSync(\"node scripts/build-dashboard.js --check\", {stdio:\"inherit\"}); console.log(\"✅ All src/*.js & web/js/*.js syntax OK\");'",
     "build:dashboard": "node scripts/build-dashboard.js",
-    "test:mock": "node scripts/mock-server.js --test-only --mock-gemini",
-    "mock:server": "node scripts/mock-server.js",
     "push": "npx clasp push --force"
   },
   "keywords": [],

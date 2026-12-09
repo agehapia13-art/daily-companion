@@ -34,6 +34,6 @@
 ## 8. 運用タスク完了と伴走ログの責務境界（No Bypassing Companion Logs）
 - 日々のタスク完了処理（`tasks` シートのステータスを「完了」に更新する行為）を AI エージェント側からスプレッドシート直接操作で代行しない（アプリ上の伴走フローを通じてログに足跡を残す）。例外は、ユーザーから明示的にデータメンテナンスを指示された場合に限る。
 
-## 9. 機密情報・`.gitignore` 対象ファイルの厳格な保護（No Reading Secrets）
-- `.env`・`.clasp.json`・認証キー（`service-account.json`, `*credentials*.json`, `*.key.json` 等）や `.gitignore` に記載された機密対象ファイルは、AI エージェントのコンテキストへ読み込まない（`read_file` 等での参照・内容出力を禁止する）。
-- 環境変数や認証確認が必要な場合は、まず対象リポジトリの `.gitignore` を確認し、プラグイン CLI やユーザー側のローカル端末実行を通じて秘匿情報を隔離したまま検証する。
+## 9. 機密情報の厳格な保護（No Reading Secrets）
+- `.env`・`.env.*`・`.clasp.json`・`.dev.vars`・`.secrets/`・`.wrangler/`・認証キー（`service-account.json`, `*service-account*.json`, `*service_account*.json`, `*credentials*.json`, `*.key.json`）は機密対象として、`read_file` 等での参照・コマンド内での直接指定・内容出力を厳禁する（[hook-pre-tool.js](scripts/hook-pre-tool.js) でも強制保護）。
+- `.gitignore` は Git 追跡除外の定義であり、`scratch/` 等の非機密一時ファイルと機密保護対象の境界を混同しないこと。環境変数や認証確認が必要な場合は、プラグイン CLI やユーザー側のローカル端末実行を通じて秘匿情報を隔離したまま検証する。

@@ -403,61 +403,6 @@ function syncMidnightBatchToWorkers_(payload) {
 }
 
 /**
- * 朝05:00 天気・気圧定期更新バッチ（毎日 午前5:00〜6:00 JST トリガー）
- */
-function morningWeatherBatch() {
-  Logger.log('=== 朝05:00 天気・気圧更新バッチ開始 ===');
-  const now = new Date();
-  try {
-    const weatherResult = fetchWeatherAndPressure();
-    setMemoryValue('weather_info', weatherResult.weatherInfo);
-    setMemoryValue('pressure_alert', weatherResult.pressureAlert);
-
-    const fastState = loadFastState(now);
-    const memory = getMemory();
-    const workBoundary = getWorkModeAndBoundary(now, memory.profile);
-    fastState.weatherFetchedAt = Utilities.formatDate(now, 'Asia/Tokyo', "yyyy-MM-dd'T'HH:mm:ss+09:00");
-    refreshBriefingWeatherLine(fastState, weatherResult.weatherInfo, weatherResult.pressureAlert, workBoundary.workMode);
-    saveFastState(fastState, true);
-
-    Logger.log(`朝05:00 天気更新完了: ${weatherResult.weatherInfo} (気圧アラート: ${weatherResult.pressureAlert})`);
-  } catch (err) {
-    Logger.log('朝05:00 天気更新エラー: ' + err.message);
-  }
-}
-
-/**
- * 夕方17:00 夜シフト定期再編成バッチ（毎日 午後17:00〜18:00 JST トリガー）
- * 午後の勤務中に長時間の空白があっても、終業〜夜間帯に最適化した手札を先読み準備する
- */
-function eveningDeckBatch() {
-  Logger.log('=== 夕方17:00 夜デッキ再編成バッチ開始 ===');
-  const now = new Date();
-  try {
-    const fastState = loadFastState(now);
-    const memory = getMemory();
-    const workBoundary = getWorkModeAndBoundary(now, memory.profile);
-
-    fastState.aiDeck = generateAiDeck({
-      reason: 'evening_batch',
-      now: now,
-      memory: memory,
-      fastState: fastState,
-      workMode: workBoundary.workMode,
-      todayEvents: workBoundary.todayEvents,
-      boundaryInfo: workBoundary.boundaryInfo,
-      useFlashModel: false
-    });
-    fastState.listCache = buildListsSnapshot(memory, now);
-    saveFastState(fastState, true);
-
-    Logger.log(`夕方17:00 夜デッキ更新完了 (cards: ${fastState.aiDeck.cards.length}, lowCards: ${fastState.aiDeck.lowCards.length})`);
-  } catch (err) {
-    Logger.log('夕方17:00 夜デッキ更新エラー: ' + err.message);
-  }
-}
-
-/**
  * ルーティン名またはメモに含まれる期日（例: "〜11/07まで" / "2026-11-07まで"）を解析し、
  * 本日時点で期間満了しているかを判定する
  * @param {Object} r ルーティンオブジェクト

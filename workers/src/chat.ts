@@ -572,15 +572,9 @@ function buildChatPayload(params: {
   const { userText, inlineImage, todayLogsText, memory, precomputed, isSecondPass } = params;
 
   const promptModules = [
-    memory.prompt_core && memory.prompt_core.trim() !== ''
-      ? memory.prompt_core.trim()
-      : getDefaultPromptCore(),
-    memory.prompt_schedule && memory.prompt_schedule.trim() !== ''
-      ? memory.prompt_schedule.trim()
-      : getDefaultPromptSchedule(),
-    memory.prompt_db && memory.prompt_db.trim() !== ''
-      ? memory.prompt_db.trim()
-      : getDefaultPromptDb()
+    getDefaultPromptCore(),
+    getDefaultPromptSchedule(),
+    getDefaultPromptDb()
   ];
   if (memory.custom_system_prompt && memory.custom_system_prompt.trim() !== '') {
     promptModules.push(

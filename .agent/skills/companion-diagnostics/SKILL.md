@@ -16,33 +16,40 @@ description: エラー報告・不具合・改善要望への対応時に、現�
 
 ```bash
 # 1. D1 の主要テーブル件数・状態を確認
-cd workers && npx wrangler d1 execute companion-db --remote --command="SELECT (SELECT COUNT(*) FROM tasks) as tasks, (SELECT COUNT(*) FROM shopping) as shopping, (SELECT COUNT(*) FROM logs) as logs, (SELECT COUNT(*) FROM mirror_queue) as mirror_err;"
+cd workers && npx wrangler d1 execute companion-db --remote --json --command="SELECT (SELECT COUNT(*) FROM tasks) as tasks, (SELECT COUNT(*) FROM shopping) as shopping, (SELECT COUNT(*) FROM logs) as logs, (SELECT COUNT(*) FROM mirror_queue) as mirror_err;"
 
-# 2. D1 の fast_state や直近ログ・タスクを確認
-cd workers && npx wrangler d1 execute companion-db --remote --command="SELECT day_key, revision, updated_at FROM fast_state WHERE id=1;"
+# 2. D1 の fast_state や直近ログ（長文肥大化防止のため --json と substr を使用）を確認
+cd workers && npx wrangler d1 execute companion-db --remote --json --command="SELECT day_key, revision, updated_at FROM fast_state WHERE id=1;"
+cd workers && npx wrangler d1 execute companion-db --remote --json --command="SELECT id, timestamp_str, message, substr(ai_reply, 1, 200) as reply_head, meta_json FROM logs ORDER BY id DESC LIMIT 10;"
 
-# 3. Workers のリアルタイム実行ログ・エラーを監視
+# 3. D1 へ SQL ファイルを流す場合（対話確認 (Y/n) で停止しないよう -y / --yes 等または --command を検討）
+cd workers && npx wrangler d1 execute companion-db --remote --yes --file=/path/to/query.sql
+
+# 4. Workers のリアルタイム実行ログ・エラーを監視
 cd workers && npx wrangler tail
 ```
 
 ### B. 会話ログ・プロンプト・高速ステート・タスク（Google スプレッドシート：確認用ミラー ＆ 03:00バッチ用）
 スプレッドシート（`logs`, `memory`, `tasks` 等）は D1 からの非同期ミラー先および深夜 `03:00` バッチ（`src/Batch.js`）の参照元です。
-**必ず `scripts/sheet-cli.js` を経由して読み取る**こと（`gsheets` で Drive 全体を検索したり、`.env` / `service-account.json` 等の機密ファイルを直接読み込んだりしない — `AGENTS.md` 第9条）。
+- **参照・一括確認**: `scripts/sheet-cli.js` または `gsheets readonly` を使用し、`.env` / `service-account.json` 等の機密ファイルを直接参照・読み込みしない（`AGENTS.md` 第9条）。
+- **単発編集・行削除等**: `service-account.json` を使う独自ワンライナーを書かず、**必ず `gsheets` CLI**（`gsheets readonly read` / `gsheets mutate delete-rows` 等）を使用する。
+- **システムプロンプト確認**: システム原則プロンプト（`prompt_core` / `prompt_schedule` / `prompt_db` / `prompt_deck`）はコード正本（[workers/src/prompts.ts](file:///Users/yasudayuki/Documents/antigravity/resilient-noether/workers/src/prompts.ts)）を直接確認する（D1・シート同期は廃止済み）。
 
 ```bash
 # 1. 直近の会話ログ・AI応答・実行フェーズ・トークン消費を確認
 node scripts/sheet-cli.js get-logs 10
 node scripts/sheet-cli.js get-logs 20 "キーワード"
 
-# 2. 高速ステート（completedToday, dismissedToday, activeSession, aiDeck 等）を確認
+# 2. 高速ステート・memory キーを確認
 node scripts/sheet-cli.js get-memory V2_FAST_STATE
+node scripts/sheet-cli.js get-memory custom_system_prompt
 
-# 3. スプレッドシート上の実プロンプト設定値を確認（コードデフォルトとの乖離・破損検知）
-node scripts/sheet-cli.js get-prompt
-node scripts/sheet-cli.js get-prompt prompt_deck
-
-# 4. タスク一覧を確認
+# 3. タスク一覧を確認
 node scripts/sheet-cli.js get-tasks
+
+# 4. シートの単発参照・行削除（gsheets CLI）
+gsheets readonly read <SPREADSHEET_ID> 'logs!A:C' --json
+gsheets mutate delete-rows <SPREADSHEET_ID> --range 'logs!10:11'
 ```
 
 ### C. 日報・月報・長期記憶（Notion）

@@ -226,10 +226,23 @@ export async function importAllFromSheets(
   });
 
   // 6. memory & fast_state
+  const deprecatedMemoryKeys = new Set([
+    'prompt_core',
+    'prompt_schedule',
+    'prompt_db',
+    'prompt_deck',
+    'prompt_lite',
+    'prompt_phase_a',
+    'prompt_phase_b',
+    'prompt_phase_c',
+    'prompt_phase_d',
+    'prompt_relief',
+    'system_mode'
+  ]);
   let rawFastState = '';
   for (const row of memoryRows) {
     const key = String(row[0] ?? '').trim();
-    if (!key) continue;
+    if (!key || deprecatedMemoryKeys.has(key)) continue;
 
     let val = String(row[1] ?? '').trim();
     if (key === 'pressure_alert' || key === 'monthly_report_ready') {

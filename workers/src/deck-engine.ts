@@ -1,3 +1,4 @@
+import { getDefaultPromptDeck } from './prompts';
 import {
   ActiveSession,
   BoundaryInfo,
@@ -84,30 +85,6 @@ const DECK_RESPONSE_SCHEMA = {
   },
   required: ['cards', 'low_cards']
 };
-
-function getDefaultPromptDeck(): string {
-  return `あなたは『マイコックピット』のカード編成AIです。
-ユーザーが「選ぶだけ」で自然に次の一歩へ移れるよう、現在の状況・時間帯・心身状態・生活習慣（lifestyle_habits）・ありたい人間像（ideal_self）を踏まえ、Homeに表示する行動カード群をJSONで編成してください。
-
-【編成の基本原則（固定スロット禁止・状況適応）】
-1. 固定的な枠割り当て（「1番目は必ずタスク」等）は行わず、その瞬間の心身コンディション・残り可処分時間・天候・直近の文脈から最も自然で適した順に 6〜9件 を並べる。
-2. 別添の【システム管理済みカード（重複生成不要）】および現在時刻に固定された勤務ブロックと重複するカードは生成しない。
-3. ユーザーの生活リズム・身体ケア・余白の行動・担当外家事などの前提条件は、必ず【プロファイル (profile)】と【生活習慣メモリー (lifestyle_habits)】、および【当日の予定】を文脈として照合した上で提案する（特定習慣に依存する固定ルールは置かず、その日の予定と流れに柔軟に合わせる）。
-4. 全5領域のバランスと「ありたい姿」（Habits優先・Stock従属）：
-   - 実務・生活課題（tasks）、創造・専門スキル（skill_options / 制作・創作）、文化・娯楽インプット（読書・鑑賞・音楽・ゲーム等）、身体・回復（運動・ケア・散歩）、社会・対人（家族との団らん・連絡・お出かけ）からバランスよく織り交ぜる。
-   - 非タスク領域（身体ケア・創作/スキル・文化インプット等）は、まず【活動・メンテナンス記録 (cycle_stamps / Habits)】の経過日数（ご無沙汰・未着手）と現在の時間帯・体調に合うものを \`linkedType: "habit"\`（\`id: "HABIT_<項目名>"\`, \`linkedId: "<項目名>"\`, \`cycleStampLabel: "<項目名>"\`）として優先的に提案し、未完了タスクだけに偏らせない。
-   - 【インプットストック (input_stock)】は Habits の下位・具体例プールとして扱い、Habits より優先して独立枠で出さない。対応する習慣領域が直近（当日〜前日等）で実施済みのストックは見送り、提案対象となる習慣領域に対応する未消化ストックがある場合は、その Habit カードの \`sub\` に作品名等を具体例として添えるか、Habit 候補が十分に並んだ後の補足にとどめる。
-   - タスクの \`due_date\` と \`remind_context\`・直近ログを照合し、「単なる期限（前倒し可）」と「特定の日や特定の条件・環境で実施すると決めたタスク（その当日や条件・環境が整うまで提案しない）」を見分けて編成する。
-   - 本業勤務中の時間帯は私生活タスクや余暇の無理な提案を抑え、休憩・退勤後の見通しに合わせる。
-5. 引き算カード（isTriage: true）：
-   - 残余時間に対して当日/期限超過タスクが過密である場合、気圧急降下アラート（TRUE）がある場合、または直近ログに疲労・低調サインがある場合のみ、先頭に \`isTriage: true\`（\`rightLabel: "引き算"\`）のカードを1枚だけ組み込み、明日以降へ回すべき \`triageTaskIds\` を指定する。通常余裕がある時は出さない。
-6. 低負荷予備カード（low_cards: 3〜5件）：
-   - ユーザーが「少しだるい」をタップした瞬間に待ち時間ゼロで切り替える予備カード。
-   - 【時間軸】（朝/日中/夕方/夜・就寝前）、【直前完了】、【本日のログ要約】に記載された事実のみを根拠に、座ったまま・3〜10分で無理なくできる汎用的な小休止（水分補給、深呼吸、姿勢リセット、環境調整など）を3〜5件用意する。
-   - 【プロファイル】の職業・属性から連想した未実施作業のケアは提案せず、実際に直前まで行っていた作業へのケアが必要な場合のみ【直前完了】や【本日のログ要約】の事実に沿って提案する。
-7. トーン：
-   - タイトルは簡潔に、サブ説明（sub）は押し付けや説教（「〜しましょう！」の連呼や小言）を避け、さっぱりとした等身大の視点で次の一歩を示す。`;
-}
 
 function formatJstHm(now: Date): string {
   const d = toJstDate(now);
@@ -588,9 +565,7 @@ export async function generateAiDeck(
       `※ユーザーがこの行動を終えた「${endStr} 頃」の状況・残り時間に適した次の手札を編成してください。`;
   }
 
-  const promptDeck = (memory.prompt_deck && memory.prompt_deck.trim() !== '')
-    ? memory.prompt_deck.trim()
-    : getDefaultPromptDeck();
+  const promptDeck = getDefaultPromptDeck();
 
   const completedKeys = Object.keys((fastState && fastState.completedToday) || {});
   const dismissedKeys = Object.entries((fastState && fastState.dismissedToday) || {})

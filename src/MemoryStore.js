@@ -33,10 +33,6 @@ function getMemory() {
     ideal_self: '',
     lifestyle_habits: '',
     skill_options: '',
-    prompt_core: '',
-    prompt_schedule: '',
-    prompt_db: '',
-    prompt_deck: '',
     V2_FAST_STATE: ''
   };
 

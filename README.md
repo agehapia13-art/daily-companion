@@ -11,6 +11,7 @@
 - [GRAND_DESIGN.md](GRAND_DESIGN.md) — 最上位憲章（思想定義）
 - [SPEC.md](SPEC.md) — Daily Companion v2 設計仕様書（二層State・コード/AI境界・03:00/05:00/17:00バッチ・7 API・Chat 1段構成・PWA UI/UX）
 - [MAINTENANCE_PLAN.md](MAINTENANCE_PLAN.md) — 技術負債・重複・旧v1データ等の段階的メンテナンス計画
+- [CHANGELOG.md](CHANGELOG.md) — 過去の改修履歴アーカイブ（2026-11-22 〜 2026-12-05）
 - [AGENTS.md](AGENTS.md) — AIエージェント行動憲章 ＆ 思考原則
 - [.agent/rules/prompt-architecture.md](.agent/rules/prompt-architecture.md) — プロンプト設計・分離原則・Prefix Cache ルール
 - [.agent/skills/companion-prompt-optimizer/SKILL.md](.agent/skills/companion-prompt-optimizer/SKILL.md) — プロンプト監査・最適化スキル
@@ -65,7 +66,7 @@
 │   └── skills/
 │       └── companion-prompt-optimizer/SKILL.md     # プロンプト監査・最適化スキル
 ├── .clasp.json               # clasp設定 (rootDir: "src", Git管理対象外)
-├── .gitignore                # 秘匿ファイル保護 (.env / .clasp.json / service-account.json 等)
+├── .gitignore                # Git追跡除外 (機密ファイル / scratch/ / node_modules 等)
 ├── AGENTS.md                 # AIエージェント行動憲章・作業手順ルール
 ├── GRAND_DESIGN.md           # 最上位憲章（思想定義）
 ├── SPEC.md                   # Daily Companion v2 設計仕様書
@@ -86,39 +87,30 @@
 │   ├── icon-192.png
 │   ├── icon-512.png
 │   └── .nojekyll
-├── src/                      # GAS ソースコード (clasp push 対象)
-│   ├── appsscript.json       # Asia/Tokyo / V8 / Web App 実行権限設定
+├── src/                      # GAS ソースコード (clasp push 対象：深夜 03:00 バッチ専用)
+│   ├── appsscript.json       # Asia/Tokyo / V8 設定
 │   ├── Config.js             # 環境変数検証・認証キー・テストDB切替・定数
-│   ├── Prompts.js            # v2 デフォルト4プロンプト (Core/Schedule/Db/Deck) ＆ CHAT_RESPONSE_SCHEMA
-│   ├── Api.js                # doGet / doPost ＆ 7つのPWA APIエンドポイント
-│   ├── FastState.js          # 二層ステート・03:00境界・アンカーカード・デッキ合成
-│   ├── DeckEngine.js         # aiDeck (cards + lowCards) 構造化生成・天気ブリーフィング更新
-│   ├── Media.js              # Base64 JPEGデコード・Google Drive 画像保存
+│   ├── FastState.js          # 論理日境界・V2_FAST_STATE・リストスナップショット（03:00初期化用）
+│   ├── DeckEngine.js         # 朝ブリーフィング・初期 aiDeck 生成 ＆ prompt_deck 定義（03:00初期化用）
 │   ├── GeminiClient.js       # Gemini REST 通信・リトライ・モデル解決・JSON救済パース
-│   ├── CompanionChat.js      # Chat 1段構成＋オンデマンド Web検索/広域カレンダー・Prefix Cache最適化
 │   ├── ReportGenerator.js    # 深夜バッチ向け Notion 日報・月報生成 ＆ 中長期記憶代謝
 │   ├── Spreadsheet.js        # logs / tasks / routines / shopping / input_stock 操作・日次ウィンドウ集計
 │   ├── MemoryStore.js        # memory シート CRUD・安全更新ガード・AIコンテキスト整形
-│   ├── Calendar.js           # 勤務モード判定 (commute/remote/holiday)・境界ターゲット算出・カレンダー操作
+│   ├── Calendar.js           # 勤務モード判定・境界ターゲット算出・カレンダー読取
 │   ├── Weather.js            # Open-Meteo 天気・気圧急降下検知・Home 1行整形
-│   ├── DriveProject.js       # Google Drive 7大領域プロジェクトフォルダ・Google Docs 連携
+│   ├── DriveProject.js       # Google Drive 7大領域プロジェクトフォルダ台帳同期
 │   ├── Notion.js             # Notion 日報・月報 DB 投稿
-│   ├── Batch.js              # dailyMidnightBatch (03:00) / morningWeatherBatch (05:00) / eveningDeckBatch (17:00)
-│   ├── Dashboard.js          # GAS HTML Service レンダラ (DashboardHtml.html を配信)
-│   ├── DashboardHtml.html    # build-dashboard.js が web/ から生成する GAS 配信用バンドルHTML
-│   ├── Setup.js              # 初期設定・3トリガー登録・プロンプト同期・月報再作成
-│   └── Tests.js              # 手動実行テスト・ドライランシナリオ・モデル疎通確認スイート
+│   ├── Batch.js              # dailyMidnightBatch (03:00) ＆ Workers D1 同期
+│   └── Setup.js              # 初期設定・03:00トリガー登録・月報再作成
 ├── workers/                  # Cloudflare Workers + D1 高速バックエンド (TypeScript)
 │   ├── schema.sql            # D1 (SQLite) スキーマ定義
 │   ├── wrangler.toml         # Workers / D1 / KV バインディング設定
-│   └── src/                  # index / api-core / chat (SSE) / db / calendar / weather / media / drive-project / deck-engine / sheets-mirror / sheets-import
+│   └── src/                  # index / api-core / chat (SSE) / prompts (正本) / db / calendar / weather / media / drive-project / deck-engine / sheets-mirror / sheets-import
 ├── scripts/
-│   ├── build-dashboard.js       # web/ → src/DashboardHtml.html & docs/ ビルド ＆ 構文検証
+│   ├── build-dashboard.js       # web/ → docs/ PWA ビルド ＆ 構文検証
 │   ├── migrate-task-prefixes.js # 未完了タスク7大プリフィックス移行ツール
 │   ├── sheet-cli.js             # スプレッドシート CLI 読み書きツール (--test 対応)
-│   ├── sync-prompts-to-sheet.js # src/Prompts.js のプロンプトを memory へ同期
-│   ├── verify-prompts-live.js   # v2 プロンプト実機応答 ＆ --dry-run 検証ランナー
-│   └── mock-server.js           # ローカルPWA/APIモックサーバー ＆ E2E自動検証 (--mock-gemini / 実Gemini対応)
+│   └── verify-release.js        # pre-commit 検証スクリプト
 └── README.md
 ```
 
@@ -168,7 +160,7 @@
 6. **`memory`**（設定・記憶・プロンプト・2列 `[キー, 値]`）:
    - 記憶・コンテキスト: `profile`, `ideal_self`, `dictionary`, `rolling_memory`, `weekly_summary`, `lifestyle_habits`, `skill_options`, `cycle_stamps`, `project_folders`, `project_root_ids`, `weather_info`, `pressure_alert`, `monthly_report_ready`, `V2_FAST_STATE`
    - モデル制御: `backend_model`, `thinking_level`
-   - プロンプトモジュール: `prompt_core`, `prompt_schedule`, `prompt_db`, **`prompt_deck`**, `custom_system_prompt`
+   - ユーザー上書き指示: `custom_system_prompt`（※システム用プロンプト4モジュール `prompt_core` / `prompt_schedule` / `prompt_db` / `prompt_deck` はコード正本 `workers/src/prompts.ts` 管理へ一本化済み）
 
 ---
 
@@ -181,15 +173,10 @@ npm run check
 # 2. web/ → docs/ PWA 一式ビルド
 npm run build:dashboard
 
-# 3. ローカルモックサーバー ＆ E2E検証（インメモリDB ＋ .env 読み込み時実Gemini連携）
-npm run test:mock
-npm run mock:server
+# 3. Workers 型チェック ＆ 本番デプロイ
+cd workers && npm run typecheck && npm run deploy
 
-# 4. プロンプト同期（検証シートへは --test オプション付与）
-node scripts/sync-prompts-to-sheet.js --test
-node scripts/sync-prompts-to-sheet.js
-
-# 5. GAS（深夜 03:00 バッチ専用）へ反映（確認・承認済みブランチの最終反映時）
+# 4. GAS（深夜 03:00 バッチ専用）へ反映
 npm run push
 ```
 

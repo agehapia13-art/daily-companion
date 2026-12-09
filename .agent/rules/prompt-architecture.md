@@ -5,12 +5,12 @@
 ---
 
 ## 1. システム原則とユーザー固有情報の厳格な分離（Principles vs User Data）
-- **システム側（コードデフォルト値 / `prompt_core` / `prompt_schedule` / `prompt_db` / `prompt_deck`）**:
-  - 普遍的な人間心理・生活動態、JSON 出力スキーマ、4プール / 7プレフィックス体系、引き算・時間境界の保護といった**再現可能な構造原則**のみを記述する。
+- **システム側（コード正本：`workers/src/prompts.ts` 内の `prompt_core` / `prompt_schedule` / `prompt_db` / `prompt_deck`）**:
+  - 普遍的な人間心理・生活動態、JSON 出力スキーマ、4プール＋Habits / 7プレフィックス体系、引き算・時間境界の保護といった**再現可能な構造原則**のみをコード上で一元管理する（D1・スプレッドシート側へシステムプロンプトを複製同期しない）。
   - **禁止事項**: 特定のユーザー習慣（「お湯張りと入浴を分ける」「土日祝17時お風呂」「洗濯は母親担当」「特定のソフト名・作品名・ゲーム名」等）をシステムプロンプトやコード内の例文・レポートひな形に直書きしてはならない。
-- **ユーザー側（スプレッドシート `memory` シート）**:
-  - `profile`, `lifestyle_habits`, `ideal_self`, `skill_options`, `dictionary`, `custom_system_prompt` にユーザー固有の嗜好・生活パターン・固有名詞・口調設定を保持する。
-  - 運用中の生活変化はコード修正ではなく、スプレッドシートの `memory` 更新で吸収できる設計を保つ。
+- **ユーザー側（D1 / スプレッドシート `memory`）**:
+  - `profile`, `lifestyle_habits`, `ideal_self`, `skill_options`, `dictionary`, `custom_system_prompt`, `cycle_stamps` 等にユーザー固有の嗜好・生活パターン・固有名詞・口調設定を保持する。
+  - 運用中の生活変化はコード修正ではなく、D1 / スプレッドシートの `memory` 更新で吸収できる設計を保つ。
 
 ## 2. 「文脈を読める」AIの強みを信頼する（Trust Context Comprehension）
 - AI（`gemini-3.5-flash-lite` / `gemini-3.8-flash`）が `profile` / `lifestyle_habits` / `calendar` / `todayLogs` / `tasks` を照合すれば自然に判断できる事柄まで、細かい `if-then` 手順書や過剰なエッジケース例を書かない。
@@ -21,8 +21,8 @@
 - 新しいルールを足す前に、既存の原則の曖昧さやデータ（`memory` / コンテキスト）の欠損が原因でないか疑う。
 - ルールは**「同じ文言で別の状況にも横展開できるか」**をテストしてから採用する。
 
-## 4. 直交モジュール構成（v2 Modular Design）
-v1 のチャット2段分類（`prompt_lite` / `prompt_phase_a..d` / `prompt_relief`）を廃止し、職能が直交する **4モジュール ＋ ユーザー上書き** に統一する：
+4. 直交モジュール構成（v2 Modular Design）
+v1 のチャット2段分類（`prompt_lite` / `prompt_phase_a..d` / `prompt_relief`）を廃止し、職能が直交する **コード正本 4モジュール（`workers/src/prompts.ts`）＋ ユーザー上書き（`memory.custom_system_prompt`）** に統一する：
 - **`prompt_core`**: 伴走者としての憲章・トーン・安全弁（低負荷/睡眠配慮）・応答モード（スタンプ / 短文返信 / 相談回答）・オンデマンド情報取得要求（`need_web_search_query`, `need_calendar_range`）の原則。
 - **`prompt_schedule`**: 今後の過ごし方や予定調整を求められた際の計画・引き算原則。
 - **`prompt_db`**: 4プール（タスク/買物/インプット/ルーチン）・7プレフィックス・見込み時間差分更新・Google Docs プロジェクト連携・カレンダー操作のデータ契約。

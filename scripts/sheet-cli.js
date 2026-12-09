@@ -2,13 +2,10 @@
  * scripts/sheet-cli.js - Antigravity用スプレッドシート直接操作CLIツール
  * 
  * 使用例:
- *   node scripts/sheet-cli.js sync-prompts
-  node scripts/sheet-cli.js get-prompt [moduleKey]
- *   node scripts/sheet-cli.js set-prompt <moduleKey> <filePath|text>
  *   node scripts/sheet-cli.js get-memory [key]
  *   node scripts/sheet-cli.js set-memory <key> <value>
  *   node scripts/sheet-cli.js get-logs [limit]
-  node scripts/sheet-cli.js get-tasks [filterStatus]
+ *   node scripts/sheet-cli.js get-tasks [filterStatus]
  */
 
 const fs = require('fs');
@@ -32,13 +29,6 @@ const auth = new google.auth.GoogleAuth({
 });
 
 const sheets = google.sheets({ version: 'v4', auth });
-
-const PROMPT_KEYS = [
-  'prompt_core',
-  'prompt_schedule',
-  'prompt_db',
-  'prompt_deck'
-];
 
 async function getMemory() {
   const res = await sheets.spreadsheets.values.get({
@@ -129,60 +119,6 @@ async function main() {
   const [cmd, arg1, arg2, ...rest] = rawArgs;
 
   switch (cmd) {
-    case 'get-prompt': {
-      const memory = await getMemory();
-      if (arg1) {
-        console.log(`=== [${arg1}] ===\n` + (memory[arg1] || '（未設定・コードデフォルトが使用されます）'));
-      } else {
-        console.log('=== 設定中のモジュールプロンプト一覧 ===');
-        for (const k of PROMPT_KEYS) {
-          const val = memory[k];
-          const status = val && val.trim() ? `設定済 (${val.length}文字)` : '未設定 (コードデフォルト使用)';
-          console.log(`- ${k}: ${status}`);
-        }
-      }
-      break;
-    }
-    case 'set-prompt': {
-      if (!arg1) {
-        console.error('使用法: node scripts/sheet-cli.js set-prompt <moduleKey> <filePath|text>');
-        console.error('対応キー:', PROMPT_KEYS.join(', '));
-        process.exit(1);
-      }
-      const targetKey = arg1;
-      let promptContent = '';
-      if (arg2 && fs.existsSync(arg2)) {
-        promptContent = fs.readFileSync(arg2, 'utf8');
-      } else if (arg2) {
-        promptContent = [arg2, ...rest].join(' ');
-      } else {
-        console.error('プロンプト内容またはファイルパスを指定してください');
-        process.exit(1);
-      }
-      await setMemory(targetKey, promptContent);
-      break;
-    }
-    case 'sync-prompts': {
-      console.log('🔄 コード上の最新デフォルトプロンプトを読み込み中...');
-      const vm = require('vm');
-      const promptsCode = fs.readFileSync(path.resolve(__dirname, '../src/Prompts.js'), 'utf8');
-      const sandbox = { Logger: console, Utilities: { formatDate: () => '' } };
-      vm.createContext(sandbox);
-      vm.runInContext(promptsCode, sandbox);
-
-      const prompts = {
-        prompt_core: sandbox.getDefaultPromptCore(),
-        prompt_schedule: sandbox.getDefaultPromptSchedule(),
-        prompt_db: sandbox.getDefaultPromptDb(),
-        prompt_deck: sandbox.getDefaultPromptDeck()
-      };
-
-      for (const [key, val] of Object.entries(prompts)) {
-        await setMemory(key, val);
-      }
-      console.log('🎉 全4モジュールのプロンプトをスプレッドシートの memory シートに同期しました！');
-      break;
-    }
     case 'get-memory': {
       const memory = await getMemory();
       if (arg1) {
@@ -214,12 +150,10 @@ async function main() {
     default:
       console.log(`
 使用可能なコマンド:
-  node scripts/sheet-cli.js sync-prompts
-  node scripts/sheet-cli.js get-prompt [moduleKey]
-  node scripts/sheet-cli.js set-prompt <moduleKey> <filePath|text>
   node scripts/sheet-cli.js get-memory [key]
   node scripts/sheet-cli.js set-memory <key> <value>
-  node scripts/sheet-cli.js get-logs [limit]
+  node scripts/sheet-cli.js get-logs [limit] [keyword]
+  node scripts/sheet-cli.js get-tasks [filterStatus]
       `);
       break;
   }

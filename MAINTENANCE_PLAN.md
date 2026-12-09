@@ -9,7 +9,7 @@
 
 ## Phase 1: 低リスク・即時実施可能なデータ掃除
 
-### 1. D1・スプレッドシート `memory` に残存する旧 v1 キーの削除
+### 1. D1・スプレッドシート `memory` に残存する旧 v1 キーの削除 — ✅ 2026-12-08 実施済み
 - **現状と課題**:
   - D1 の `memory` テーブルおよびスプレッドシートの `memory` シートに、v2 では廃止済みの旧プロンプト・状態キーが残存している。
     - `prompt_lite`（7,937文字）
@@ -25,7 +25,8 @@
 
 ## Phase 2: プロンプト管理の責務整理（三重管理の解消）
 
-### 2. システム用プロンプト（`prompt_*`）の正本一本化
+### 2. システム用プロンプト（`prompt_*`）の正本一本化 — ✅ 2026-12-08 実施済み（A案採用）
+- **実施内容**: `workers/src/prompts.ts` へ4モジュールをコード正本として集約し、D1・スプレッドシート `memory` 上の `prompt_core` / `prompt_schedule` / `prompt_db` / `prompt_deck` 参照および同期スクリプト（`sync-prompts-to-sheet.js` 等）を廃止。`sheets-import.ts` にも廃止キー除外フィルタを追加済み。
 - **現状と課題**:
   - `prompt_core` / `prompt_schedule` / `prompt_db` / `prompt_deck` が **① `workers/src/prompts.ts` ② `src/Prompts.js`（兼 `scripts/sheet-cli.js sync-prompts` の参照元）③ D1・スプレッドシートの `memory`** の3箇所に存在している。
   - コード側だけ更新して D1 同期を忘れたり、`src/Prompts.js` と `workers/src/prompts.ts` の間で差分が生じたりする原因になっている（2026-12-08 調査時も D1 の `prompt_db` 等が 11/24 版のまま止まっていた）。
@@ -55,7 +56,8 @@
 
 ## Phase 4: アーキテクチャ簡素化・運用チューニング（中長期判断）
 
-### 5. GAS（`src/`）の役割境界見直し（緊急フォールバック維持 vs `03:00` バッチ専用化）
+### 5. GAS（`src/`）の役割境界見直し（緊急フォールバック維持 vs `03:00` バッチ専用化） — ✅ 2026-12-08 一部実施済み（03:00 バッチ専用へ縮退）
+- **実施内容**: `Api.js`, `CompanionChat.js`, `Dashboard.js`, `DashboardHtml.html`, `Media.js`, `Prompts.js`, `Tests.js` および `Batch.js` 内の 05:00/17:00 関数を削除し、深夜 `03:00` バッチ専用へ縮退済み（今後さらに 03:00 初期化自体を Workers へ完全統合するかは中長期で検討）。
 - **現状と課題**:
   - 本番リアルタイム API は Cloudflare Workers + D1（`workers/`）へ一本化済みだが、GAS（`src/`）にもフォールバック用のチャット・PWA API 相当コード（`Api.js`, `CompanionChat.js`, `FastState.js`, `Dashboard.js`, `DashboardHtml.html` 等）が残っている。
   - Workers 側への機能追加（例: SSE チャット、`apiDeleteChatLog`）のたびに GAS 側との仕様差が広がり、二重メンテナンスの負荷になっている。
@@ -65,4 +67,4 @@
 ### 6. UI・ミラー・ドキュメントの微調整（必要時のみ）
 - **チャット取り消し UI の「閉じる」ボタン**: 実機運用で「吹き出し再タップだけで閉じる」運用に慣れた場合、`.chat-undo-close-pill` を省いて「このやり取りを取り消す」1ボタンへさらに簡素化できる（[web/js/chat-lists-view.js](web/js/chat-lists-view.js)）。
 - **スプレッドシート削除ミラーの最適化**: [workers/src/sheets-mirror.ts](workers/src/sheets-mirror.ts) の `deleteLogFromSheet` は毎回メタデータ取得＋`logs!A:C` 全行取得を行う。削除頻度が増えなければ現状維持で十分だが、頻繁になる場合は最適化を検討する。
-- **`SPEC.md` の改修履歴（Changelog）整理**: [SPEC.md](SPEC.md) の改修履歴が長くなってきたため、一定期間経過した履歴をアーカイブファイルへ分離して見通しを保つ。
+- **`SPEC.md` の改修履歴（Changelog）整理 — ✅ 2026-12-08 実施済み**: 2026-11-22 〜 2026-12-05 の履歴を `CHANGELOG.md` へアーカイブ分離し、`SPEC.md` 第10章を直近履歴＋リンクへ整理済み。

@@ -100,10 +100,6 @@ function setupSpreadsheet() {
     memorySheet.appendRow(['weekly_summary', '']);
     memorySheet.appendRow(['briefing_delivered_date', '']);
     memorySheet.appendRow(['monthly_report_ready', 'FALSE']);
-    memorySheet.appendRow(['prompt_core', '']);
-    memorySheet.appendRow(['prompt_schedule', '']);
-    memorySheet.appendRow(['prompt_db', '']);
-    memorySheet.appendRow(['prompt_deck', '']);
     memorySheet.appendRow(['V2_FAST_STATE', '']);
     memorySheet.appendRow(['custom_system_prompt', '']);
     memorySheet.appendRow(['dictionary', '']);
@@ -144,26 +140,6 @@ function setupTriggers() {
     .create();
 
   Logger.log('v2 トリガー（03:00 dailyMidnightBatch のみ）を登録しました！');
-}
-
-/**
- * 手動テスト用: コード上の全モジュールプロンプト群（prompt_deck含む）をスプレッドシート memory シートに一括反映
- */
-function syncDefaultPromptsToSpreadsheet() {
-  setMemoryValue('prompt_core', getDefaultPromptCore());
-  setMemoryValue('prompt_schedule', getDefaultPromptSchedule());
-  setMemoryValue('prompt_db', getDefaultPromptDb());
-  if (typeof getDefaultPromptDeck === 'function') {
-    setMemoryValue('prompt_deck', getDefaultPromptDeck());
-  }
-  Logger.log('✅ スプレッドシートの memory シートに全4モジュールプロンプト（prompt_core / prompt_schedule / prompt_db / prompt_deck）を保存しました！');
-}
-
-/**
- * 互換エイリアス
- */
-function syncSystemPromptToSpreadsheet() {
-  syncDefaultPromptsToSpreadsheet();
 }
 
 /**

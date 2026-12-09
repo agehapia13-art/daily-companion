@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * hook-pre-tool.js - Antigravity PreToolUse フック
- * 1. .gitignore 対象の機密ファイル読み込み・編集・コマンド参照をブロック（node_modules, .DS_Store は除外）
+ * 1. 明示的な機密ファイル・ディレクトリの読み込み・編集・コマンド参照をブロック（AGENTS.md 第9条）
  * 2. git commit / clasp push 実行前に scripts/verify-release.js を強制実行
  */
 
@@ -21,7 +21,21 @@ function globToRegex(pattern) {
   return new RegExp(`^${escaped}$`);
 }
 
-function isIgnoredSecret(targetPath, cwd) {
+const SECRET_FILE_PATTERNS = [
+  '.clasp.json',
+  '*credentials*.json',
+  '*service-account*.json',
+  '*service_account*.json',
+  '*.key.json',
+  'service-account.json',
+  '.env',
+  '.env.*',
+  '.dev.vars',
+];
+
+const SECRET_DIR_NAMES = new Set(['.wrangler', '.secrets']);
+
+function isSecretTarget(targetPath) {
   if (!targetPath || typeof targetPath !== 'string') return false;
   const normalized = targetPath.replace(/\\/g, '/');
   const base = path.basename(normalized);
@@ -33,18 +47,13 @@ function isIgnoredSecret(targetPath, cwd) {
     return false;
   }
 
-  const gitignorePath = path.join(cwd, '.gitignore');
-  if (!fs.existsSync(gitignorePath)) return false;
+  // 機密ディレクトリ名がいずれかのパス階層に含まれる場合もブロックする
+  const segments = normalized.split('/').filter(Boolean);
+  if (segments.some((seg) => SECRET_DIR_NAMES.has(seg))) {
+    return true;
+  }
 
-  const lines = fs
-    .readFileSync(gitignorePath, 'utf8')
-    .split('\n')
-    .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith('#') && !l.startsWith('!'));
-
-  for (const rawPattern of lines) {
-    const pattern = rawPattern.replace(/\/+$/, '');
-    if (!pattern || pattern === 'node_modules' || pattern === '.DS_Store') continue;
+  for (const pattern of SECRET_FILE_PATTERNS) {
     const regex = globToRegex(pattern);
     if (regex.test(base) || regex.test(normalized)) {
       return true;
@@ -80,9 +89,9 @@ function main() {
   // 1. ファイル操作系ツールの機密保護
   if (['read_file', 'edit_file', 'write_file'].includes(toolName)) {
     const targetPath = args.Path || args.path || '';
-    if (isIgnoredSecret(targetPath, cwd)) {
+    if (isSecretTarget(targetPath)) {
       deny(
-        `[hook-pre-tool] .gitignore 対象の機密ファイル (${targetPath}) へのアクセスは AGENTS.md 第9条により禁止されています。`
+        `[hook-pre-tool] 機密対象ファイル (${targetPath}) へのアクセスは AGENTS.md 第9条により禁止されています。`
       );
     }
     allow();
@@ -92,13 +101,13 @@ function main() {
   if (toolName === 'run_command') {
     const cmd = args.CommandLine || '';
 
-    // コマンド内のトークンに対して .gitignore 対象ファイル参照をチェック
+    // コマンド内のトークンに対して機密ファイル・ディレクトリ参照をチェック
     const tokens = cmd.split(/[\s;|&><"'`()]+/).filter(Boolean);
     for (const token of tokens) {
       if (token.startsWith('-')) continue;
-      if (isIgnoredSecret(token, cwd)) {
+      if (isSecretTarget(token)) {
         deny(
-          `[hook-pre-tool] コマンド内で .gitignore 対象の機密ファイル (${token}) を参照することは AGENTS.md 第9条により禁止されています。`
+          `[hook-pre-tool] コマンド内で機密対象ファイル (${token}) を参照することは AGENTS.md 第9条により禁止されています。`
         );
       }
     }

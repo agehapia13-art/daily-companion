@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * verify-release.js - コミット前（pre-commit）検証スクリプト
- * 1. web/ 変更時の CACHE_NAME インクリメント & ビルド成果物（docs/, src/DashboardHtml.html）の同梱チェック
+ * 1. web/ 変更時の CACHE_NAME インクリメント & ビルド成果物（docs/）の同梱チェック
  * 2. src/ または web/ 変更時の SPEC.md / README.md 更新チェック（SKIP_DOC_CHECK=1 でスキップ可）
  */
 
@@ -19,7 +19,7 @@ function main() {
   if (staged.length === 0) return;
 
   const hasWebChange = staged.some((f) => f.startsWith('web/'));
-  const hasSrcChange = staged.some((f) => f.startsWith('src/') && f !== 'src/DashboardHtml.html');
+  const hasSrcChange = staged.some((f) => f.startsWith('src/'));
   const hasDocChange = staged.some((f) => f === 'SPEC.md' || f === 'README.md');
 
   const errors = [];

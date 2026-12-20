@@ -17,11 +17,13 @@ import {
   formatJstIso,
   formatJstYmd,
   formatYmdWithDow,
+  getDefaultHabitEstimatedMins,
   getJstClock,
   getLogicalDayKey,
   pad2,
   parseCycleStampItems,
   parsePositiveEstimatedMins,
+  sortTasksByUrgency,
   toJstDate
 } from './utils';
 
@@ -130,43 +132,6 @@ function formatWeatherLineForHome(weatherInfo: string, pressureAlert: string, wo
     line += ' · 気圧低下注意';
   }
   return line;
-}
-
-function sortTasksByUrgency(tasks: TaskSnapshotItem[], todayStr: string): TaskSnapshotItem[] {
-  if (!tasks || tasks.length <= 1) return tasks || [];
-  return tasks.slice().sort((a, b) => {
-    const aDue = a.dueDate || '';
-    const bDue = b.dueDate || '';
-
-    const aOverdue = Boolean(aDue && aDue < todayStr);
-    const bOverdue = Boolean(bDue && bDue < todayStr);
-    if (aOverdue && !bOverdue) return -1;
-    if (!aOverdue && bOverdue) return 1;
-    if (aOverdue && bOverdue) return aDue.localeCompare(bDue);
-
-    const aToday = aDue === todayStr;
-    const bToday = bDue === todayStr;
-    if (aToday && !bToday) return -1;
-    if (!aToday && bToday) return 1;
-
-    const aFuture = Boolean(aDue && aDue > todayStr);
-    const bFuture = Boolean(bDue && bDue > todayStr);
-    if (aFuture && !bFuture) return -1;
-    if (!aFuture && bFuture) return 1;
-    if (aFuture && bFuture) return aDue.localeCompare(bDue);
-
-    return (a.rowIndex || 0) - (b.rowIndex || 0);
-  });
-}
-
-function getDefaultHabitEstimatedMins(label: string): number {
-  const s = String(label || '');
-  if (/爪切り/.test(s)) return 5;
-  if (/室内運動|フィットネス/.test(s)) return 20;
-  if (/散歩|外歩き/.test(s)) return 30;
-  if (/アニメ|映画/.test(s)) return 45;
-  if (/DTM|楽曲/.test(s)) return 45;
-  return 20;
 }
 
 function parseCycleStamps(rawStamps: string, now: Date): HabitSnapshotItem[] {

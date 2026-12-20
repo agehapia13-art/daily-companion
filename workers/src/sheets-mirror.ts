@@ -13,6 +13,9 @@ export interface MirrorToSheetsOptions {
 }
 
 const SHEETS_API_BASE = 'https://sheets.googleapis.com/v4/spreadsheets';
+const KV_LOGS_SHEET_ID_KEY = 'sheets_logs_sheet_id';
+const KV_LOGS_LAST_ROW_KEY = 'sheets_logs_last_row';
+const SHEETS_CACHE_TTL_SECONDS = 604800; // 7日
 
 const TASK_HEADERS = [
   'タスクID',
@@ -111,22 +114,74 @@ function formatLogRowForSheet(entry: LogEntry): (string | number)[] {
   return [ts, sender, message, imageUrl, aiReply, '', '', '', '', '', '', '', '', '', '', ''];
 }
 
+async function getLogsSheetId(
+  env: Env,
+  accessToken: string,
+  spreadsheetId: string,
+  forceRefresh = false
+): Promise<number | null> {
+  if (!forceRefresh) {
+    try {
+      const cached = await env.CACHE.get(KV_LOGS_SHEET_ID_KEY);
+      if (cached !== null && cached !== '') {
+        const parsed = parseInt(cached, 10);
+        if (Number.isFinite(parsed)) return parsed;
+      }
+    } catch {
+      // KV読取失敗時は API 取得へフォールバック
+    }
+  }
+
+  const metaUrl = `${SHEETS_API_BASE}/${spreadsheetId}?fields=${encodeURIComponent('sheets(properties(sheetId,title))')}`;
+  const metaData = await sheetsFetch(accessToken, metaUrl, { method: 'GET' });
+  const sheetsList: any[] = Array.isArray(metaData.sheets) ? metaData.sheets : [];
+  const logsSheet = sheetsList.find((s) => s?.properties?.title === 'logs');
+  const sheetId = logsSheet?.properties?.sheetId;
+  if (sheetId === undefined || sheetId === null) return null;
+
+  try {
+    await env.CACHE.put(KV_LOGS_SHEET_ID_KEY, String(sheetId), {
+      expirationTtl: SHEETS_CACHE_TTL_SECONDS
+    });
+  } catch {
+    // KV書込失敗は無視
+  }
+  return Number(sheetId);
+}
+
 async function appendLogToSheet(
+  env: Env,
   accessToken: string,
   spreadsheetId: string,
   entry: LogEntry
 ): Promise<void> {
   const range = encodeURIComponent('logs!A:P');
   const url = `${SHEETS_API_BASE}/${spreadsheetId}/values/${range}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`;
-  await sheetsFetch(accessToken, url, {
+  const resData = await sheetsFetch(accessToken, url, {
     method: 'POST',
     body: JSON.stringify({
       values: [formatLogRowForSheet(entry)]
     })
   });
+
+  const updatedRange = String(resData?.updates?.updatedRange || '');
+  const rangeMatch = updatedRange.match(/!(?:[A-Z]+)(\d+)(?::[A-Z]+(\d+))?$/i);
+  if (rangeMatch) {
+    const lastRow = parseInt(rangeMatch[2] || rangeMatch[1], 10);
+    if (Number.isFinite(lastRow) && lastRow >= 1) {
+      try {
+        await env.CACHE.put(KV_LOGS_LAST_ROW_KEY, String(lastRow), {
+          expirationTtl: SHEETS_CACHE_TTL_SECONDS
+        });
+      } catch {
+        // KV書込失敗は無視
+      }
+    }
+  }
 }
 
 async function deleteLogFromSheet(
+  env: Env,
   accessToken: string,
   spreadsheetId: string,
   timestampStr: string,
@@ -136,49 +191,113 @@ async function deleteLogFromSheet(
   const msgTarget = String(message || '').trim();
   if (!tsTarget) return;
 
-  const metaUrl = `${SHEETS_API_BASE}/${spreadsheetId}?fields=${encodeURIComponent('sheets(properties(sheetId,title))')}`;
-  const metaData = await sheetsFetch(accessToken, metaUrl, { method: 'GET' });
-  const sheetsList: any[] = Array.isArray(metaData.sheets) ? metaData.sheets : [];
-  const logsSheet = sheetsList.find((s) => s?.properties?.title === 'logs');
-  const sheetId = logsSheet?.properties?.sheetId;
-  if (sheetId === undefined || sheetId === null) return;
-
-  const valuesUrl = `${SHEETS_API_BASE}/${spreadsheetId}/values/${encodeURIComponent('logs!A:C')}`;
-  const valuesData = await sheetsFetch(accessToken, valuesUrl, { method: 'GET' });
-  const rows: string[][] = Array.isArray(valuesData.values) ? valuesData.values : [];
+  const prefix = msgTarget ? msgTarget.slice(0, 30) : '';
+  const matchRowIndex = (rows: string[][], rowOffset: number, minRowIdx: number): number => {
+    for (let localIdx = rows.length - 1; localIdx >= 0; localIdx--) {
+      const absIdx = rowOffset + localIdx;
+      if (absIdx < minRowIdx) break;
+      const rowTs = String(rows[localIdx]?.[0] || '').trim();
+      if (rowTs !== tsTarget) continue;
+      const rowMsg = String(rows[localIdx]?.[2] || '').trim();
+      if (!msgTarget || rowMsg === msgTarget || (prefix && rowMsg.startsWith(prefix))) {
+        return absIdx;
+      }
+    }
+    return -1;
+  };
 
   let targetRowIndex = -1;
-  const prefix = msgTarget ? msgTarget.slice(0, 30) : '';
-  for (let i = rows.length - 1; i >= 1; i--) {
-    const rowTs = String(rows[i]?.[0] || '').trim();
-    if (rowTs !== tsTarget) continue;
-    const rowMsg = String(rows[i]?.[2] || '').trim();
-    if (!msgTarget || rowMsg === msgTarget || (prefix && rowMsg.startsWith(prefix))) {
-      targetRowIndex = i;
-      break;
+  let fallbackLastRow: number | null = null;
+
+  // 1. 末尾行ヒントがあれば末尾ウィンドウを優先検索
+  let lastRowHint = 0;
+  try {
+    const cachedLastRow = await env.CACHE.get(KV_LOGS_LAST_ROW_KEY);
+    if (cachedLastRow) {
+      const parsed = parseInt(cachedLastRow, 10);
+      if (Number.isFinite(parsed) && parsed >= 2) lastRowHint = parsed;
+    }
+  } catch {
+    lastRowHint = 0;
+  }
+
+  if (lastRowHint >= 2) {
+    const startRow = Math.max(2, lastRowHint - 120);
+    const endRow = lastRowHint + 50;
+    const windowRange = `logs!A${startRow}:C${endRow}`;
+    try {
+      const winUrl = `${SHEETS_API_BASE}/${spreadsheetId}/values/${encodeURIComponent(windowRange)}`;
+      const winData = await sheetsFetch(accessToken, winUrl, { method: 'GET' });
+      const winRows: string[][] = Array.isArray(winData.values) ? winData.values : [];
+      targetRowIndex = matchRowIndex(winRows, startRow - 1, 1);
+      if (targetRowIndex >= 1) {
+        fallbackLastRow = Math.max(1, targetRowIndex);
+      }
+    } catch {
+      // ウィンドウ読取失敗時は全行フォールバックへ進む
+    }
+  }
+
+  // 2. ヒントなし・ウィンドウ未検出時は logs!A:C 全行取得へフォールバック
+  if (targetRowIndex < 1) {
+    const valuesUrl = `${SHEETS_API_BASE}/${spreadsheetId}/values/${encodeURIComponent('logs!A:C')}`;
+    const valuesData = await sheetsFetch(accessToken, valuesUrl, { method: 'GET' });
+    const rows: string[][] = Array.isArray(valuesData.values) ? valuesData.values : [];
+    targetRowIndex = matchRowIndex(rows, 0, 1);
+    if (targetRowIndex >= 1) {
+      fallbackLastRow = Math.max(1, rows.length - 1);
     }
   }
 
   if (targetRowIndex < 1) return;
 
-  const batchUrl = `${SHEETS_API_BASE}/${spreadsheetId}:batchUpdate`;
-  await sheetsFetch(accessToken, batchUrl, {
-    method: 'POST',
-    body: JSON.stringify({
-      requests: [
-        {
-          deleteDimension: {
-            range: {
-              sheetId,
-              dimension: 'ROWS',
-              startIndex: targetRowIndex,
-              endIndex: targetRowIndex + 1
+  const execDelete = async (sheetId: number): Promise<void> => {
+    const batchUrl = `${SHEETS_API_BASE}/${spreadsheetId}:batchUpdate`;
+    await sheetsFetch(accessToken, batchUrl, {
+      method: 'POST',
+      body: JSON.stringify({
+        requests: [
+          {
+            deleteDimension: {
+              range: {
+                sheetId,
+                dimension: 'ROWS',
+                startIndex: targetRowIndex,
+                endIndex: targetRowIndex + 1
+              }
             }
           }
-        }
-      ]
-    })
-  });
+        ]
+      })
+    });
+  };
+
+  let sheetId = await getLogsSheetId(env, accessToken, spreadsheetId, false);
+  if (sheetId === null) return;
+
+  try {
+    await execDelete(sheetId);
+  } catch (err) {
+    // sheetId キャッシュ陳腐化の可能性に備え、1回だけ破棄→再取得してリトライ
+    try {
+      await env.CACHE.delete(KV_LOGS_SHEET_ID_KEY);
+    } catch {
+      // ignore
+    }
+    sheetId = await getLogsSheetId(env, accessToken, spreadsheetId, true);
+    if (sheetId === null) throw err;
+    await execDelete(sheetId);
+  }
+
+  if (fallbackLastRow !== null) {
+    try {
+      await env.CACHE.put(KV_LOGS_LAST_ROW_KEY, String(fallbackLastRow), {
+        expirationTtl: SHEETS_CACHE_TTL_SECONDS
+      });
+    } catch {
+      // ignore
+    }
+  }
 }
 
 async function upsertMemoryKeysToSheet(
@@ -444,9 +563,9 @@ export async function mirrorToSheets(
 
     for (const ev of events) {
       if (ev.type === 'append_log') {
-        await appendLogToSheet(accessToken, spreadsheetId, ev.entry);
+        await appendLogToSheet(env, accessToken, spreadsheetId, ev.entry);
       } else if (ev.type === 'delete_log') {
-        await deleteLogFromSheet(accessToken, spreadsheetId, ev.timestampStr, ev.message);
+        await deleteLogFromSheet(env, accessToken, spreadsheetId, ev.timestampStr, ev.message);
       } else if (ev.type === 'sync_snapshot') {
         hasSyncSnapshot = true;
       } else if (ev.type === 'set_memory') {

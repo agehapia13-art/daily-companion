@@ -47,7 +47,7 @@
   - Layer 1（`PropertiesService` キー `V2_FAST_STATE`）とブラウザ `localStorage` (`cc_v2_snapshot`) により 0ms 起動・高速同期。スプレッドシート `memory.V2_FAST_STATE` へミラー保存し復旧性を担保。
   - **論理日境界（03:00 JST）**: `03:00〜翌02:59` を1日とし、日跨ぎの `isSleepCard` 進行中セッションは 03:00 リセット時も消去せず保護。
 - **定時トリガー（3本：`03:00` / `05:00` / `17:00`）**:
-  1. `03:00` **`dailyMidnightBatch`**: 前日 `03:00〜02:59` の Notion 日報投稿、中長期メモリー代謝、ルーティンタスク自動投入、毎月1日の月報作成、Drive プロジェクト台帳同期、30日ローリング整理、**v2 論理日リセット・朝ブリーフィング・初期 `aiDeck` 生成（`gemini-3.8-flash`）**。
+  1. `03:00` **`dailyMidnightBatch`（Workers Cron `"0 18 * * *"` 実装済み / GAS 併用移行中）**: 前日 `03:00〜02:59` の Notion 日報投稿（重複ガード付き）、中長期メモリー代謝、ルーティンタスク自動投入、毎月1日の月報作成、Drive プロジェクト台帳同期、30日ローリング整理、**v2 論理日リセット・朝ブリーフィング・初期 `aiDeck` 生成（`gemini-3.8-flash`）**。手動検証用エンドポイント: `POST /internal/run-midnight-batch`（`X-Internal-Secret` 必須、`dryRun` / `targetDate` 対応）。
   2. `05:00` **`morningWeatherBatch`（Workers Cron）**: Open-Meteo 天気・気圧急降下取得＆ブリーフィング天気表示最新化（失敗ミラー `mirror_queue` の重複集約再送ドレイン・D1 容量 400MB アラート含む）。
   3. `17:00` **`eveningDeckBatch`（Workers Cron）**: 退勤〜夜間帯へ向けた `aiDeck` 先読み再編成（`03:00` GAS バッチの結果は `/internal/sync-memory` 経由で D1 へ自動同期、失敗ミラー `mirror_queue` の再送ドレイン含む）。
 - **動的更新**:
@@ -104,8 +104,8 @@
 │   └── Setup.js              # 初期設定・03:00トリガー登録・月報再作成
 ├── workers/                  # Cloudflare Workers + D1 高速バックエンド (TypeScript)
 │   ├── schema.sql            # D1 (SQLite) スキーマ定義
-│   ├── wrangler.toml         # Workers / D1 / KV バインディング設定
-│   └── src/                  # index / api-core / chat (SSE) / prompts (正本) / db / calendar / weather / media / drive-project / deck-engine / sheets-mirror / sheets-import
+│   ├── wrangler.toml         # Workers / D1 / KV バインディング・Cron (03:00/05:00/17:00 JST) 設定
+│   └── src/                  # index / api-core / chat (SSE) / prompts (正本) / db / calendar / weather / media / drive-project / deck-engine / notion / report-generator / midnight-batch / sheets-mirror / sheets-import
 ├── scripts/
 │   ├── build-dashboard.js       # web/ → docs/ PWA ビルド ＆ 構文検証
 │   ├── migrate-task-prefixes.js # 未完了タスク7大プリフィックス移行ツール

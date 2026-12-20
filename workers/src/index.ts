@@ -10,6 +10,7 @@ import {
   apiStartAction,
   apiPausedSession,
   handleInternalExportDay,
+  handleInternalRunMidnightBatch,
   handleInternalSyncMemory,
   handleScheduledCron
 } from './api-core';
@@ -59,6 +60,10 @@ export default {
 
     if (request.method === 'POST' && url.pathname === '/internal/sync-memory') {
       return handleInternalSyncMemory(env, request);
+    }
+
+    if (request.method === 'POST' && url.pathname === '/internal/run-midnight-batch') {
+      return handleInternalRunMidnightBatch(env, request);
     }
 
     if (request.method === 'POST' && url.pathname === '/chat/stream') {

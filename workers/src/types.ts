@@ -13,6 +13,9 @@ export interface Env {
   FAMILY_CALENDAR_ID?: string;
   HOUSEHOLD_CALENDAR_ID?: string;
   INTERNAL_API_SECRET?: string;
+  NOTION_API_KEY?: string;
+  NOTION_DAILY_DB_ID?: string;
+  NOTION_MONTHLY_DB_ID?: string;
 
   // Vars
   JAPAN_HOLIDAY_CALENDAR_ID: string;

@@ -19,10 +19,12 @@ import {
   formatJstDateTime,
   formatJstIso,
   formatJstYmd,
+  getDefaultHabitEstimatedMins,
   getLogicalDayKey,
   pad2,
   parseCycleStampItems,
-  parsePositiveEstimatedMins
+  parsePositiveEstimatedMins,
+  sortTasksByUrgency
 } from './utils';
 
 // ==========================================
@@ -40,16 +42,6 @@ function getDefaultInputStockEstimatedMins(type: string): number {
   if (t === '映画' || t === 'アニメ') return 120;
   if (t === '音楽') return 30;
   return 30;
-}
-
-function getDefaultHabitEstimatedMins(label: string): number {
-  const s = String(label || '');
-  if (/爪切り/.test(s)) return 5;
-  if (/室内運動|フィットネス/.test(s)) return 20;
-  if (/散歩|外歩き/.test(s)) return 30;
-  if (/アニメ|映画/.test(s)) return 45;
-  if (/DTM|楽曲/.test(s)) return 45;
-  return 20;
 }
 
 function clampEstimatedMins(val: unknown): number | null {
@@ -117,39 +109,6 @@ function normalizeTaskRemindContext(title: string, rawRemindContext: unknown): s
     }
   }
   return ctx;
-}
-
-function sortTasksByUrgency<T extends { dueDate: string; rowIndex?: number }>(tasks: T[], todayStr?: string): T[] {
-  if (!tasks || tasks.length <= 1) return tasks || [];
-  const today = todayStr || formatJstYmd();
-
-  return tasks.slice().sort((a, b) => {
-    const aDue = a.dueDate || '';
-    const bDue = b.dueDate || '';
-
-    // 1. 期限超過タスク (due < today)
-    const aOverdue = Boolean(aDue && aDue < today);
-    const bOverdue = Boolean(bDue && bDue < today);
-    if (aOverdue && !bOverdue) return -1;
-    if (!aOverdue && bOverdue) return 1;
-    if (aOverdue && bOverdue) return aDue.localeCompare(bDue);
-
-    // 2. 本日期限タスク (due === today)
-    const aToday = aDue === today;
-    const bToday = bDue === today;
-    if (aToday && !bToday) return -1;
-    if (!aToday && bToday) return 1;
-
-    // 3. 未来期限タスク (due > today)
-    const aFuture = Boolean(aDue && aDue > today);
-    const bFuture = Boolean(bDue && bDue > today);
-    if (aFuture && !bFuture) return -1;
-    if (!aFuture && bFuture) return 1;
-    if (aFuture && bFuture) return aDue.localeCompare(bDue);
-
-    // 4. 期限なしタスク同士は登録順序維持
-    return (a.rowIndex || 0) - (b.rowIndex || 0);
-  });
 }
 
 // ==========================================
@@ -343,7 +302,6 @@ export async function mutateFastState(
 
 const DEFAULT_MEMORY_KEYS: MemoryMap = {
   profile: '',
-  backend_model: '',
   weather_info: '',
   pressure_alert: 'FALSE',
   cycle_stamps: '',

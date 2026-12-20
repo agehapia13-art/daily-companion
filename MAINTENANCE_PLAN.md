@@ -38,7 +38,8 @@
 
 ## Phase 3: コード重複・未使用設定・小規模ハードコードの整理
 
-### 3. Workers 内の重複ヘルパー・ハードコードの集約
+### 3. Workers 内の重複ヘルパー・ハードコードの集約 — ✅ 2026-12-20 実施済み
+- **実施内容**: `sortTasksByUrgency` および `getDefaultHabitEstimatedMins`（習慣ラベル内の明示的な分数表記を優先解釈し 5〜480 分にクランプ）を [workers/src/utils.ts](workers/src/utils.ts) へ集約し、[workers/src/db.ts](workers/src/db.ts) / [workers/src/deck-engine.ts](workers/src/deck-engine.ts) の重複定義を削除。
 - **現状と課題**:
   - [workers/src/db.ts](workers/src/db.ts) と [workers/src/deck-engine.ts](workers/src/deck-engine.ts) の双方に、`getDefaultHabitEstimatedMins` や `sortTasksByUrgency` などの同一ロジックが重複定義されている。
   - `getDefaultHabitEstimatedMins` 内には特定の習慣名（`爪切り`, `室内運動`, `散歩` 等）の分岐がコード直書きされている。
@@ -46,7 +47,8 @@
   - `sortTasksByUrgency` 等の共通ロジックを [workers/src/utils.ts](workers/src/utils.ts) 等へ集約する（`buildCondensedLogsFromArray` は 2026-12-08 に共通化済み）。
   - Habit ごとのデフォルト所要時間は、必要に応じて `lifestyle_habits` 等から解釈・指定できる形にするか、共通設定として1箇所へまとめる。
 
-### 4. 未使用設定 `memory.backend_model` の整理
+### 4. 未使用設定 `memory.backend_model` の整理 — ✅ 2026-12-20 実施済み（コード廃止完了・D1/Sheets掃除待ち）
+- **実施内容**: `workers/src/db.ts` の `DEFAULT_MEMORY_KEYS` から削除、`workers/src/sheets-import.ts` の `deprecatedMemoryKeys` に追加、`.agent/skills/memory-validator/SKILL.md` を廃止済みキー一覧へ更新。
 - **現状と課題**:
   - D1 およびシートの `memory` に `backend_model: "3.5-lite"` が設定されているが、[workers/src/chat.ts](workers/src/chat.ts) は `DEFAULT_CHAT_MODEL`（`'gemini-3.5-flash-lite'`）固定で動いており実質参照されていない。
 - **対応方針**:
@@ -56,8 +58,9 @@
 
 ## Phase 4: アーキテクチャ簡素化・運用チューニング（中長期判断）
 
-### 5. GAS（`src/`）の役割境界見直し（緊急フォールバック維持 vs `03:00` バッチ専用化） — ✅ 2026-12-08 一部実施済み（03:00 バッチ専用へ縮退）
-- **実施内容**: `Api.js`, `CompanionChat.js`, `Dashboard.js`, `DashboardHtml.html`, `Media.js`, `Prompts.js`, `Tests.js` および `Batch.js` 内の 05:00/17:00 関数を削除し、深夜 `03:00` バッチ専用へ縮退済み（今後さらに 03:00 初期化自体を Workers へ完全統合するかは中長期で検討）。
+### 5. GAS（`src/`）の役割境界見直し（緊急フォールバック維持 vs `03:00` バッチ専用化） — 🚧 2026-12-20 Workers実装完了（Notionシークレット登録・切替確認後にGAS廃止予定）
+- **実施内容（第1段階）**: `workers/src/notion.ts`, `workers/src/report-generator.ts`, `workers/src/midnight-batch.ts`, `workers/src/drive-project.ts#syncProjectFoldersIndex` を実装し、`wrangler.toml` に `"0 18 * * *"`（JST 03:00）を追加。`POST /internal/run-midnight-batch`（`dryRun` / `targetDate` 対応）と Notion 重複防止・未設定時の30日削除保護を組み込み済み。
+- **過去実施内容**: `Api.js`, `CompanionChat.js`, `Dashboard.js`, `DashboardHtml.html`, `Media.js`, `Prompts.js`, `Tests.js` および `Batch.js` 内の 05:00/17:00 関数を削除し、深夜 `03:00` バッチ専用へ縮退済み（今後さらに 03:00 初期化自体を Workers へ完全統合するかは中長期で検討）。
 - **現状と課題**:
   - 本番リアルタイム API は Cloudflare Workers + D1（`workers/`）へ一本化済みだが、GAS（`src/`）にもフォールバック用のチャット・PWA API 相当コード（`Api.js`, `CompanionChat.js`, `FastState.js`, `Dashboard.js`, `DashboardHtml.html` 等）が残っている。
   - Workers 側への機能追加（例: SSE チャット、`apiDeleteChatLog`）のたびに GAS 側との仕様差が広がり、二重メンテナンスの負荷になっている。
@@ -65,5 +68,5 @@
   - 「緊急時の GAS フォールバック」が運用上不要と判断できる段階で、GAS 側を「深夜 `03:00` Notion 日報・月報バッチ ＋ スプレッドシート連携専用」へ整理するか、または Notion バッチも含めて Workers（Cron）へ完全統合するか判断する。
 
 ### 6. ミラー・ドキュメントの整理（必要時のみ）
-- **スプレッドシート削除ミラーの最適化**: [workers/src/sheets-mirror.ts](workers/src/sheets-mirror.ts) の `deleteLogFromSheet` は毎回メタデータ取得＋`logs!A:C` 全行取得を行う。削除頻度が増えなければ現状維持で十分だが、頻繁になる場合は最適化を検討する。
+- **スプレッドシート削除ミラーの最適化 — ✅ 2026-12-20 実施済み**: [workers/src/sheets-mirror.ts](workers/src/sheets-mirror.ts) の `deleteLogFromSheet` へ `sheets_logs_sheet_id` / `sheets_logs_last_row` の KV キャッシュ（TTL 7日）と末尾ウィンドウ逆順検索（未検出時 `logs!A:C` フォールバック・削除エラー時1回リトライ）を実装済み。
 - **`SPEC.md` の改修履歴（Changelog）整理 — ✅ 2026-12-08 実施済み**: 2026-11-22 〜 2026-12-05 の履歴を `CHANGELOG.md` へアーカイブ分離し、`SPEC.md` 第10章を直近履歴＋リンクへ整理済み。

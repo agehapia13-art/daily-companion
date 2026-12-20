@@ -276,6 +276,66 @@ export function parsePositiveEstimatedMins(val: unknown): number | null {
   return Math.round(n);
 }
 
+/**
+ * タスク一覧を緊急度順（期限超過→本日期限→未来期限→期限なし登録順）でソートする
+ */
+export function sortTasksByUrgency<T extends { dueDate: string; rowIndex?: number }>(
+  tasks: T[],
+  todayStr?: string
+): T[] {
+  if (!tasks || tasks.length <= 1) return tasks || [];
+  const today = todayStr || formatJstYmd();
+
+  return tasks.slice().sort((a, b) => {
+    const aDue = a.dueDate || '';
+    const bDue = b.dueDate || '';
+
+    // 1. 期限超過タスク (due < today)
+    const aOverdue = Boolean(aDue && aDue < today);
+    const bOverdue = Boolean(bDue && bDue < today);
+    if (aOverdue && !bOverdue) return -1;
+    if (!aOverdue && bOverdue) return 1;
+    if (aOverdue && bOverdue) return aDue.localeCompare(bDue);
+
+    // 2. 本日期限タスク (due === today)
+    const aToday = aDue === today;
+    const bToday = bDue === today;
+    if (aToday && !bToday) return -1;
+    if (!aToday && bToday) return 1;
+
+    // 3. 未来期限タスク (due > today)
+    const aFuture = Boolean(aDue && aDue > today);
+    const bFuture = Boolean(bDue && bDue > today);
+    if (aFuture && !bFuture) return -1;
+    if (!aFuture && bFuture) return 1;
+    if (aFuture && bFuture) return aDue.localeCompare(bDue);
+
+    // 4. 期限なしタスク同士は登録順序維持
+    return (a.rowIndex || 0) - (b.rowIndex || 0);
+  });
+}
+
+/**
+ * 習慣ラベルからデフォルトの見込み所要時間（分）を推定する。
+ * ラベル内に明示的な分数表記（例: （15分） / (15分) / 15分）があれば 5〜480 分にクランプして優先する。
+ */
+export function getDefaultHabitEstimatedMins(label: string): number {
+  const s = String(label || '');
+  const explicitMatch = s.match(/(?:[（(]\s*)?(\d+)\s*分(?:\s*[）)])?/);
+  if (explicitMatch) {
+    const parsed = parseInt(explicitMatch[1], 10);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return Math.min(480, Math.max(5, parsed));
+    }
+  }
+  if (/爪切り/.test(s)) return 5;
+  if (/室内運動|フィットネス/.test(s)) return 20;
+  if (/散歩|外歩き/.test(s)) return 30;
+  if (/アニメ|映画/.test(s)) return 45;
+  if (/DTM|楽曲/.test(s)) return 45;
+  return 20;
+}
+
 export function timingSafeEqualStr(a: string, b: string): boolean {
   const enc = new TextEncoder();
   const bufA = enc.encode(a);

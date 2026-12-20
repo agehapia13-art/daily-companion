@@ -22,4 +22,4 @@ WORK_LONGITUDE = "139.7016"
 WORK_NAME = "職場(渋谷)"
 
 [triggers]
-crons = ["0 20 * * *", "0 8 * * *"]
+crons = ["0 18 * * *", "0 20 * * *", "0 8 * * *"]

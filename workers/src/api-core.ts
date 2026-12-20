@@ -31,6 +31,7 @@ import {
 import { uploadBase64ImageToDrive } from './media';
 import { importAllFromSheets } from './sheets-import';
 import { MirrorEvent, mirrorToSheets } from './sheets-mirror';
+import { runMidnightBatch } from './midnight-batch';
 import {
   ActiveSession,
   Env,
@@ -1535,6 +1536,32 @@ export async function handleInternalSyncMemory(
   }
 }
 
+export async function handleInternalRunMidnightBatch(
+  env: Env,
+  request: Request
+): Promise<Response> {
+  if (!verifyInternalSecret(env, request)) {
+    return jsonResponse({ ok: false, error: 'Unauthorized internal request' }, 401);
+  }
+
+  try {
+    const body = (await request.json().catch(() => ({}))) as {
+      dryRun?: boolean;
+      targetDate?: string;
+    };
+    const summary = await runMidnightBatch(env, new Date(), {
+      dryRun: Boolean(body?.dryRun),
+      targetDate: typeof body?.targetDate === 'string' ? body.targetDate.trim() : undefined
+    });
+    return jsonResponse({ ok: true, data: summary });
+  } catch (err) {
+    return jsonResponse(
+      { ok: false, error: err instanceof Error ? err.message : String(err) },
+      500
+    );
+  }
+}
+
 export async function handleScheduledCron(
   event: ScheduledEvent,
   env: Env,
@@ -1545,6 +1572,12 @@ export async function handleScheduledCron(
   console.log(`[Cron] Triggered: ${cron} at ${formatJstIso(now)}`);
 
   try {
+    if (cron === '0 18 * * *') {
+      // 03:00 JST: 深夜統合バッチ
+      await runMidnightBatch(env, now);
+      return;
+    }
+
     const [fastState, memory, workBoundary] = await Promise.all([
       loadFastState(env, now),
       getMemory(env),

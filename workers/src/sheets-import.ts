@@ -227,6 +227,7 @@ export async function importAllFromSheets(
 
   // 6. memory & fast_state
   const deprecatedMemoryKeys = new Set([
+    'backend_model',
     'prompt_core',
     'prompt_schedule',
     'prompt_db',

@@ -656,3 +656,109 @@ export async function applyProjectActions(
 
   return { notices, createdUrlMap, updatedMemoryPairs, dbMutated };
 }
+
+/**
+ * 7大親フォルダ直下（進行中プロジェクト階層のみ）をスキャンし、
+ * D1 の memory.project_root_ids / memory.project_folders を最新同期する。
+ */
+export async function syncProjectFoldersIndex(
+  env: Env
+): Promise<{ entries: ProjectFolderEntry[]; updatedMemoryPairs: Array<{ key: string; value: string }> }> {
+  const token = await getGoogleAccessToken(env);
+  const [rootRow, foldersRow] = await Promise.all([
+    env.DB.prepare('SELECT value FROM memory WHERE key = ?')
+      .bind(MEMORY_KEY_PROJECT_ROOT_IDS)
+      .first<{ value?: string }>(),
+    env.DB.prepare('SELECT value FROM memory WHERE key = ?')
+      .bind(MEMORY_KEY_PROJECT_FOLDERS)
+      .first<{ value?: string }>()
+  ]);
+
+  let rootIdsMap: Record<string, string> = {};
+  try {
+    rootIdsMap = rootRow?.value ? (JSON.parse(rootRow.value) as Record<string, string>) : {};
+  } catch {
+    rootIdsMap = {};
+  }
+
+  let rootDirty = false;
+  const entries: ProjectFolderEntry[] = [];
+
+  for (const cat of PROJECT_ROOT_CATEGORIES) {
+    const rootRes = await getOrCreateRootCategoryFolderId(token, cat.folderName, rootIdsMap);
+    if (rootRes.updated) rootDirty = true;
+
+    const qFolders = `'${rootRes.folderId}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false`;
+    const folderUrl = `${DRIVE_FILES_ENDPOINT}?q=${encodeURIComponent(qFolders)}&fields=files(id,name)&pageSize=100`;
+    const folderData = await googleApiFetch<{ files?: Array<{ id?: string; name?: string }> }>(
+      token,
+      folderUrl
+    );
+    const subFolders = (folderData.files || []).filter(
+      (f) => f?.id && f?.name && !isArchiveProjectFolderName(f.name)
+    );
+
+    const catEntries: ProjectFolderEntry[] = [];
+    for (const sub of subFolders) {
+      const subId = String(sub.id);
+      const subName = String(sub.name);
+      const subNameCore = subName.replace(/^\d{4}_/, '');
+
+      const qDocs = `'${subId}' in parents and mimeType = 'application/vnd.google-apps.document' and trashed = false`;
+      const docUrl = `${DRIVE_FILES_ENDPOINT}?q=${encodeURIComponent(qDocs)}&fields=files(id,name,modifiedTime)&orderBy=modifiedTime%20desc&pageSize=20`;
+      const docData = await googleApiFetch<{
+        files?: Array<{ id?: string; name?: string; modifiedTime?: string }>;
+      }>(token, docUrl);
+
+      const docs = (docData.files || []).filter((d) => d?.id);
+      let bestDocId = '';
+      for (const d of docs) {
+        const dName = String(d.name || '');
+        if (dName.includes(subNameCore) || dName.includes(subName)) {
+          bestDocId = String(d.id);
+          break;
+        }
+      }
+      if (!bestDocId && docs.length > 0) {
+        bestDocId = String(docs[0].id);
+      }
+
+      catEntries.push({
+        categoryFolderName: cat.folderName,
+        projectName: subName,
+        folderId: subId,
+        docId: bestDocId
+      });
+    }
+
+    catEntries.sort((a, b) => b.projectName.localeCompare(a.projectName));
+    entries.push(...catEntries);
+  }
+
+  const updatedMemoryPairs: Array<{ key: string; value: string }> = [];
+  const nowIso = new Date().toISOString();
+
+  if (rootDirty) {
+    const val = JSON.stringify(rootIdsMap);
+    await env.DB.prepare(
+      `INSERT INTO memory (key, value, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+    )
+      .bind(MEMORY_KEY_PROJECT_ROOT_IDS, val, nowIso)
+      .run();
+    updatedMemoryPairs.push({ key: MEMORY_KEY_PROJECT_ROOT_IDS, value: val });
+  }
+
+  const serializedFolders = serializeProjectFoldersIndex(entries);
+  if (serializedFolders !== String(foldersRow?.value || '')) {
+    await env.DB.prepare(
+      `INSERT INTO memory (key, value, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+    )
+      .bind(MEMORY_KEY_PROJECT_FOLDERS, serializedFolders, nowIso)
+      .run();
+    updatedMemoryPairs.push({ key: MEMORY_KEY_PROJECT_FOLDERS, value: serializedFolders });
+  }
+
+  return { entries, updatedMemoryPairs };
+}

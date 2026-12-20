@@ -1,6 +1,6 @@
 # 📐 Companion Cockpit (Daily Companion v2) — システム全体設計仕様書
 
-> **最終更新**: 2026-12-09 10:22 JST
+> **最終更新**: 2026-12-20 14:28 JST
 
 本仕様書は、[GRAND_DESIGN.md](GRAND_DESIGN.md) の思想に基づき構築する **マイコックピット（Companion Cockpit v2 / 旧称: 生活伴走システム）** の全体像・アーキテクチャ・画面仕様・データモデル・API・AI稼働設計・外部連携・運用仕様を定義する。PWA アプリ名（`manifest.json`）・`<title>`・プロンプト内の自称は **「マイコックピット」**（コックピット計器モチーフのベクターアイコン）に統一する。
 
@@ -383,3 +383,4 @@ GAS は深夜 **`03:00`** トリガー専用とし、朝 `05:00`・夕方 `17:00
 - **2026-12-08 23:18**: チャット取り消し機能（1往復ログ削除）を実装（`dc-pwa-v55`）。①Workers/D1 側に `appendLog` の `last_row_id` 返却・`deleteLogByIdOrTimestamp`（`workers/src/db.ts`）、`apiDeleteChatLog`（`workers/src/api-core.ts`, `workers/src/index.ts`）、`logId`/`timestampStr` の返却（`workers/src/chat.ts`, `workers/src/api-core.ts`）、スプレッドシート行削除ミラー `delete_log`（`workers/src/sheets-mirror.ts`）を追加。②PWA 側（`web/js/state-api.js`, `web/js/chat-lists-view.js`, `web/styles.css`）に吹き出しタップ開閉式「このやり取りを取り消す」UI、DB変更あり/なしに応じたインライン2段階確認カード、楽観的削除・失敗時復元を実装（DB変更の自動巻き戻しは行わない設計）。
 - **2026-12-08 23:47**: プロジェクト構造と開発運用フローのスリム化（`MAINTENANCE_PLAN.md` 実装）。①システム用プロンプト4種（`prompt_core` / `prompt_schedule` / `prompt_db` / `prompt_deck`）をコード正本（`workers/src/prompts.ts`）管理へ一本化し、D1・シートの `memory` から旧 v1 キー含む廃止11キーを除去（`sheets-import.ts` の取り込み除外・スキル/ルール更新含む）。②GAS（`src/`）を深夜 `03:00` バッチ専用へ縮退し、不要となったリアルタイムAPI・配信・同期・旧モック関連ファイル（`Api.js`, `CompanionChat.js`, `Dashboard.js`, `DashboardHtml.html`, `Media.js`, `Prompts.js`, `Tests.js`, `sync-prompts-to-sheet.js`, `mock-server.js`, `verify-prompts-live.js`）を削除。③`scratch/` を `.gitignore` へ追加して Git 追跡対象から除外し、`SPEC.md` 改修履歴を [CHANGELOG.md](CHANGELOG.md) へ分離。
 - **2026-12-09 10:22**: `.gitignore`（Git 除外）と機密ファイル保護の責務を分離。[AGENTS.md](AGENTS.md) 第9条および [hook-pre-tool.js](scripts/hook-pre-tool.js) を「`.gitignore` 全項目」から「明示的な機密ファイル・ディレクトリパターン」の保護へ改め、`scratch/` 等の非機密一時ディレクトリを誤って遮断しない構造へ整理。
+- **2026-12-20 14:28**: `2026-12-09 10:29:08`（`logs.id=2435`）の未来日・曜日誤認（`2026-12-19(土)` を金曜と回答）への構造的対策（案D）を実装。①[workers/src/utils.ts](workers/src/utils.ts) へ `formatYmdWithDow` / `buildCompactCalendarGuide`（月曜始まり週1行・約8週間） / `extractUnscheduledDateSummary`（最大62日クランプ）を追加。②[workers/src/deck-engine.ts](workers/src/deck-engine.ts) の `formatUncompletedTasksForContext` でタスク期限へ `(曜)` を付与し、Chat・Home デッキ双方へ横展開。③[workers/src/chat.ts](workers/src/chat.ts) の `【現在日時】` 直後に8週間カレンダー早見表を常時注入し、2段目 `need_calendar_range` ではAPI取得成否（`extendedCalendarMeta.failed`）を区別した上で未登録日サマリー（`※予定行が確認されなかった日: ...`）を付記。

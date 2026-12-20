@@ -29,11 +29,15 @@ import {
 import { MirrorEvent, mirrorToSheets } from './sheets-mirror';
 import { Env, LogEntry, MemoryMap } from './types';
 import {
+  addDaysToYmd,
+  buildCompactCalendarGuide,
   buildCondensedLogsFromArray,
   corsHeaders,
+  extractUnscheduledDateSummary,
   formatJstDateTime,
   formatJstIso,
   formatJstYmd,
+  formatYmdWithDow,
   getJstClock,
   getLogicalDayKey,
   jsonResponse,
@@ -551,6 +555,7 @@ function buildChatPayload(params: {
   precomputed: {
     nowStr: string;
     todayYmd: string;
+    calendarGuide: string;
     elapsedStr: string;
     boundarySummary: string;
     defaultCalendarLines: string[];
@@ -568,6 +573,7 @@ function buildChatPayload(params: {
   isSecondPass: boolean;
   webSearchContext?: WebSearchContext | null;
   extendedCalendarLines?: string[];
+  extendedCalendarMeta?: { start: string; end: string; failed: boolean };
 }): Record<string, any> {
   const { userText, inlineImage, todayLogsText, memory, precomputed, isSecondPass } = params;
 
@@ -608,6 +614,11 @@ function buildChatPayload(params: {
     );
   }
   dynamicLines.push(`【現在日時】: ${precomputed.nowStr}`);
+  if (precomputed.calendarGuide) {
+    dynamicLines.push(
+      `【直近カレンダー早見表（今日から8週間）】:\n${precomputed.calendarGuide}`
+    );
+  }
   dynamicLines.push(`【直前のやり取りからの経過時間(Δt)】: ${precomputed.elapsedStr || '初回'}`);
   dynamicLines.push(
     `【時間の鏡（現在の予定・次の境界までの残り時間）】: ${precomputed.boundarySummary || 'なし'}`
@@ -661,7 +672,30 @@ function buildChatPayload(params: {
   }
   promptBody += `=== ユーザーの最新発言 ===\n${userText || '（画像を受信しました。内容を確認してください）'}`;
 
-  if (params.extendedCalendarLines && params.extendedCalendarLines.length > 0) {
+  if (params.extendedCalendarMeta) {
+    const meta = params.extendedCalendarMeta;
+    const clampedStart = meta.start;
+    const rawEnd = meta.end && meta.end >= clampedStart ? meta.end : clampedStart;
+    const maxEnd = addDaysToYmd(clampedStart, 62);
+    const clampedEnd = rawEnd > maxEnd ? maxEnd : rawEnd;
+    const rangeLabel = `${formatYmdWithDow(clampedStart)}〜${formatYmdWithDow(clampedEnd)}`;
+
+    if (meta.failed) {
+      promptBody += `\n\n【追加取得カレンダー予定（2段目取得結果 / ${rangeLabel}）】:\nカレンダーAPIの取得に失敗したため、この期間の予定有無は未確認です（日付と曜日のみ上のカレンダー早見表を参照し、空き状況は断定しないこと）。`;
+    } else if (params.extendedCalendarLines && params.extendedCalendarLines.length > 0) {
+      const unscheduledSummary = extractUnscheduledDateSummary(
+        params.extendedCalendarLines,
+        clampedStart,
+        clampedEnd
+      );
+      promptBody += `\n\n【追加取得カレンダー予定（2段目取得結果 / ${rangeLabel}）】:\n${params.extendedCalendarLines.map((l) => `・${l}`).join('\n')}`;
+      if (unscheduledSummary) {
+        promptBody += `\n${unscheduledSummary}`;
+      }
+    } else {
+      promptBody += `\n\n【追加取得カレンダー予定（2段目取得結果 / ${rangeLabel}）】:\n該当期間（${rangeLabel}）の登録予定はありません。`;
+    }
+  } else if (params.extendedCalendarLines && params.extendedCalendarLines.length > 0) {
     promptBody += `\n\n【追加取得カレンダー予定（2段目取得結果）】:\n${params.extendedCalendarLines.map((l) => `・${l}`).join('\n')}`;
   } else if (isSecondPass && params.extendedCalendarLines) {
     promptBody += '\n\n【追加取得カレンダー予定（2段目取得結果）】:\n該当期間の登録予定はありません。';
@@ -1145,6 +1179,7 @@ export async function handleChatStream(
       const precomputed = {
         nowStr: formatJstNowWithDay(now),
         todayYmd,
+        calendarGuide: buildCompactCalendarGuide(todayYmd, 56),
         elapsedStr,
         boundarySummary: workBoundary.boundaryInfo?.summaryText || 'なし',
         defaultCalendarLines,
@@ -1192,6 +1227,7 @@ export async function handleChatStream(
       let finalParsed = pass1Parsed;
       let webSearchContext: WebSearchContext | null = null;
       let extendedCalendarLines: string[] | undefined;
+      let extendedCalendarMeta: { start: string; end: string; failed: boolean } | undefined;
       let webSearchLatencyMs = 0;
       let pass2LatencyMs = 0;
       let pass2Usage: Record<string, any> | null = null;
@@ -1209,18 +1245,25 @@ export async function handleChatStream(
             ? callGeminiWebSearch(env, searchQuery, precomputed.nowStr, userText)
             : Promise.resolve(null),
           needCalRange
-            ? getEventsInDateRange(env, calRange.start, calRange.end).catch((err) => {
-                console.warn('2段目カレンダー範囲取得警告:', err);
-                return [] as string[];
-              })
+            ? getEventsInDateRange(env, calRange.start, calRange.end)
+                .then((lines) => ({ lines, failed: false }))
+                .catch((err) => {
+                  console.warn('2段目カレンダー範囲取得警告:', err);
+                  return { lines: [] as string[], failed: true };
+                })
             : Promise.resolve(undefined)
         ]);
         if (needSearch) {
           webSearchLatencyMs = Date.now() - tWs0;
           webSearchContext = wsRes;
         }
-        if (needCalRange) {
-          extendedCalendarLines = calRes;
+        if (needCalRange && calRes) {
+          extendedCalendarLines = calRes.lines;
+          extendedCalendarMeta = {
+            start: calRange.start || calRange.end,
+            end: calRange.end || calRange.start,
+            failed: calRes.failed
+          };
         }
 
         const pass2Payload = buildChatPayload({
@@ -1231,7 +1274,8 @@ export async function handleChatStream(
           precomputed,
           isSecondPass: true,
           webSearchContext,
-          extendedCalendarLines
+          extendedCalendarLines,
+          extendedCalendarMeta
         });
 
         const tPass2 = Date.now();

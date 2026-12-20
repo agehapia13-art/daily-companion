@@ -55,6 +55,145 @@ export function addDaysToYmd(ymd: string, deltaDays: number): string {
   return `${dt.getUTCFullYear()}-${pad2(dt.getUTCMonth() + 1)}-${pad2(dt.getUTCDate())}`;
 }
 
+const DOW_LABELS_JA = ['日', '月', '火', '水', '木', '金', '土'] as const;
+
+function parseCalendarYmd(ymd: string): { y: number; m: number; d: number; dow: number; normalized: string } | null {
+  const match = String(ymd || '').trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (!match) return null;
+  const y = parseInt(match[1], 10);
+  const m = parseInt(match[2], 10);
+  const d = parseInt(match[3], 10);
+  if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) {
+    return null;
+  }
+  return {
+    y,
+    m,
+    d,
+    dow: dt.getUTCDay(),
+    normalized: `${String(y).padStart(4, '0')}-${pad2(m)}-${pad2(d)}`
+  };
+}
+
+/**
+ * YYYY-MM-DD を YYYY-MM-DD(曜) 形式へ変換する（無効な文字列はそのまま返す）
+ */
+export function formatYmdWithDow(ymd: string): string {
+  const raw = String(ymd || '').trim();
+  const parsed = parseCalendarYmd(raw);
+  if (!parsed) return raw;
+  return `${parsed.normalized}(${DOW_LABELS_JA[parsed.dow]})`;
+}
+
+/**
+ * 指定日起点で days 日分の曜日早見表を月曜始まり・週1行のコンパクト文字列で生成する
+ */
+export function buildCompactCalendarGuide(startYmd: string, days = 56): string {
+  const start = parseCalendarYmd(startYmd);
+  if (!start) return '';
+  const totalDays = Number.isFinite(days) ? Math.max(1, Math.min(120, Math.trunc(days))) : 56;
+
+  type DayInfo = { y: number; m: number; d: number; dow: number; normalized: string };
+  const weeks: DayInfo[][] = [];
+  for (let i = 0; i < totalDays; i++) {
+    const curYmd = addDaysToYmd(start.normalized, i);
+    const cur = parseCalendarYmd(curYmd);
+    if (!cur) continue;
+    if (weeks.length === 0 || cur.dow === 1) {
+      weeks.push([cur]);
+    } else {
+      weeks[weeks.length - 1].push(cur);
+    }
+  }
+
+  let prevYear = -1;
+  return weeks
+    .map((week, idx) => {
+      const first = week[0];
+      const showYearOnHeader = idx === 0 || first.y !== prevYear;
+      if (week.length === 1 && idx === 0) {
+        prevYear = first.y;
+        return `${first.normalized}(${DOW_LABELS_JA[first.dow]})`;
+      }
+      const header = showYearOnHeader
+        ? `[${first.y}/${first.m}/${first.d}週]`
+        : `[${first.m}/${first.d}週]`;
+      let localPrevYear = first.y;
+      const cells = week.map((day, dIdx) => {
+        const dow = DOW_LABELS_JA[day.dow];
+        let dateLabel = String(day.d);
+        if (dIdx > 0 && day.y !== localPrevYear) {
+          dateLabel = `${day.y}/${day.m}/${day.d}`;
+          localPrevYear = day.y;
+        } else if (dIdx > 0 && day.d === 1) {
+          dateLabel = `${day.m}/${day.d}`;
+        }
+        return `${dateLabel}(${dow})`;
+      });
+      prevYear = week[week.length - 1].y;
+      return `${header} ${cells.join(' ')}`;
+    })
+    .join('\n');
+}
+
+/**
+ * 指定期間（最大62日クランプ）のうち、予定行に日付が登場しなかった日の要約を返す
+ */
+export function extractUnscheduledDateSummary(
+  eventLines: string[],
+  startYmd: string,
+  endYmd: string
+): string {
+  const start = parseCalendarYmd(startYmd);
+  if (!start) return '';
+  const endParsed = parseCalendarYmd(endYmd) || start;
+  const effectiveEnd = endParsed.normalized < start.normalized ? start.normalized : endParsed.normalized;
+  const maxEnd = addDaysToYmd(start.normalized, 62);
+  const clampedEnd = effectiveEnd > maxEnd ? maxEnd : effectiveEnd;
+
+  const scheduled = new Set<string>();
+  const dateRegex = /\b(\d{4}-\d{2}-\d{2})\b/g;
+  for (const line of eventLines || []) {
+    const s = String(line || '');
+    let m: RegExpExecArray | null;
+    while ((m = dateRegex.exec(s)) !== null) {
+      scheduled.add(m[1]);
+    }
+    dateRegex.lastIndex = 0;
+  }
+
+  const unscheduled: Array<{ y: number; m: number; d: number; dow: number; normalized: string }> = [];
+  let totalDays = 0;
+  for (let i = 0; i <= 62; i++) {
+    const curYmd = addDaysToYmd(start.normalized, i);
+    if (curYmd > clampedEnd) break;
+    const cur = parseCalendarYmd(curYmd);
+    if (!cur) break;
+    totalDays++;
+    if (!scheduled.has(cur.normalized)) {
+      unscheduled.push(cur);
+    }
+  }
+
+  if (unscheduled.length === 0 || totalDays === 0) return '';
+  if (unscheduled.length === totalDays) {
+    return `該当期間（${formatYmdWithDow(start.normalized)}〜${formatYmdWithDow(clampedEnd)}）の登録予定はありません。`;
+  }
+
+  let prevYear = start.y;
+  const labels = unscheduled.map((day) => {
+    const dow = DOW_LABELS_JA[day.dow];
+    if (day.y !== prevYear) {
+      prevYear = day.y;
+      return `${day.y}/${day.m}/${day.d}(${dow})`;
+    }
+    return `${day.m}/${day.d}(${dow})`;
+  });
+  return `※予定行が確認されなかった日: ${labels.join(', ')}`;
+}
+
 export interface ParsedCycleStampItem {
   label: string;
   date: string;

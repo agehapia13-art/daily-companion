@@ -16,6 +16,7 @@ import {
   JST_OFFSET_MS,
   formatJstIso,
   formatJstYmd,
+  formatYmdWithDow,
   getJstClock,
   getLogicalDayKey,
   pad2,
@@ -203,12 +204,13 @@ export function formatUncompletedTasksForContext(uncompletedTasks: TaskSnapshotI
   return uncompletedTasks.map(t => {
     let duePart = '';
     if (t.dueDate) {
+      const dueWithDow = formatYmdWithDow(t.dueDate);
       if (t.dueDate < todayStr) {
-        duePart = ` [⚠️期限超過:${t.dueDate}]`;
+        duePart = ` [⚠️期限超過:${dueWithDow}]`;
       } else if (t.dueDate === todayStr) {
-        duePart = ` [📅本日期限:${t.dueDate}]`;
+        duePart = ` [📅本日期限:${dueWithDow}]`;
       } else {
-        duePart = ` (期限:${t.dueDate})`;
+        duePart = ` (期限:${dueWithDow})`;
       }
     }
     const remindPart = t.remindContext && t.remindContext.trim() ? ` | remind_context:${t.remindContext.trim()}` : '';

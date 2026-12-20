@@ -25,7 +25,7 @@ function main() {
           {
             systemMessage: {
               systemMessage:
-                '[原則リマインダー] 1) Plan→Approval→Implementation厳守 2) 対症療法禁止（Root-Cause First + 横展開テスト） 3) GRAND_DESIGN.md・prompt-architecture.md 準拠',
+                '[原則リマインダー] 1) Plan→Approval→Implementation厳守 2) 対症療法禁止（Root-Cause First + 横展開テスト） 3) GRAND_DESIGN.md・prompt-architecture.md 準拠 4) 外部I/Oは回復(リトライ)→縮退→通知',
             },
           },
         ],

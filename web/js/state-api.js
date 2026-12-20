@@ -70,7 +70,7 @@ var state = {
   messages: [],
   selectedChatMsgId: null,
   confirmingChatDeleteId: null,
-  pendingChatPhoto: null,
+  pendingChatPhotos: [],
   failedPayloads: {},
   savedRange: null,
   lastFetchedAt: 0,

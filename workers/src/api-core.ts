@@ -132,7 +132,7 @@ function buildChatLogEntryObject(entry: {
   let reactionEmoji = '';
   const bodyLines: string[] = [];
   const noticeLines: string[] = [];
-  const noticePattern = /^(📝|✅|🗑️|📅|🛒|🎬|💡|🔄|📁|📄|🔗|📌)\s+/;
+  const noticePattern = /^(📝|✅|🗑️|📅|🛒|🎬|💡|🔄|📁|📄|🔗|📌|⚠️)\s+/;
 
   for (let i = 0; i < lines.length; i++) {
     const t = lines[i].trim();

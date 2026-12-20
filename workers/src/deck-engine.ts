@@ -557,7 +557,7 @@ export async function generateAiDeck(
     `【本日の予定】: ${todayEvents.length > 0 ? todayEvents.join(' / ') : '登録なし'}`,
     `【天気・気圧】: ${memory.weather_info || '情報なし'} / 気圧急降下: ${memory.pressure_alert === 'TRUE' ? 'TRUE（注意）' : 'FALSE'}`,
     `【直前完了】: ${fastState && fastState.lastAction ? `${fastState.lastAction.title} (${fastState.lastAction.completedAt})` : 'なし'}`,
-    `【活動・メンテナンス記録 (cycle_stamps / Habits・優先候補)】:\n${stampsFormatted || 'なし'}`,
+    `【活動・メンテナンス記録 (cycle_stamps / Habits)】:\n${stampsFormatted || 'なし'}`,
     `【未完了タスク】:\n${formatUncompletedTasksForContext(uncompletedTasks, todayStr)}`,
     `【インプットストック (未消化・対応Habitの具体例/補足)】:\n${pendingInput.map(i => `[INPUT_${i.rowIndex}][${i.type}] ${i.title} (${i.estimatedMins}分)${i.memo ? ' - ' + i.memo : ''}`).join(' / ') || 'なし'}`,
     `【直近メモリ (rolling_memory)】:\n${String(memory.rolling_memory || '').slice(-1500) || 'なし'}`,

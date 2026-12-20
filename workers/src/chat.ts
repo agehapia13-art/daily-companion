@@ -50,6 +50,7 @@ const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models
 const DEFAULT_CHAT_MODEL = 'gemini-3.5-flash-lite';
 const WEB_SEARCH_MODEL = 'gemini-3.5-flash-lite';
 const ALLOWED_THINKING_LEVELS = new Set(['minimal', 'low', 'medium', 'high']);
+const MAX_CHAT_IMAGES = 5;
 
 interface WebSearchContext {
   summaryText: string;
@@ -97,6 +98,29 @@ function parseBase64Image(
   if (!data) return null;
   if (mimeType === 'image/jpg') mimeType = 'image/jpeg';
   return { mimeType, data };
+}
+
+function extractInlineImages(payload: any): Array<{ mimeType: string; data: string }> {
+  const results: Array<{ mimeType: string; data: string }> = [];
+  if (payload && Array.isArray(payload.images) && payload.images.length > 0) {
+    for (const item of payload.images) {
+      if (results.length >= MAX_CHAT_IMAGES) break;
+      let parsed: { mimeType: string; data: string } | null = null;
+      if (typeof item === 'string') {
+        parsed = parseBase64Image(item);
+      } else if (item && typeof item === 'object') {
+        const rawBase64 = item.base64 ?? item.imageBase64 ?? '';
+        const rawMime = item.mimeType ?? item.imageMimeType ?? '';
+        parsed = parseBase64Image(String(rawBase64), rawMime ? String(rawMime) : undefined);
+      }
+      if (parsed) results.push(parsed);
+    }
+  }
+  if (results.length === 0 && payload && payload.imageBase64) {
+    const single = parseBase64Image(payload.imageBase64, payload.imageMimeType);
+    if (single) results.push(single);
+  }
+  return results;
 }
 
 function formatJstNowWithDay(now: Date): string {
@@ -549,7 +573,7 @@ function extractTokenStats(usage: Record<string, any> | null | undefined): Token
 
 function buildChatPayload(params: {
   userText: string;
-  inlineImage: { mimeType: string; data: string } | null;
+  inlineImages: Array<{ mimeType: string; data: string }>;
   todayLogsText: string;
   memory: MemoryMap;
   precomputed: {
@@ -575,7 +599,7 @@ function buildChatPayload(params: {
   extendedCalendarLines?: string[];
   extendedCalendarMeta?: { start: string; end: string; failed: boolean };
 }): Record<string, any> {
-  const { userText, inlineImage, todayLogsText, memory, precomputed, isSecondPass } = params;
+  const { userText, inlineImages, todayLogsText, memory, precomputed, isSecondPass } = params;
 
   const promptModules = [
     getDefaultPromptCore(),
@@ -670,7 +694,11 @@ function buildChatPayload(params: {
   if (todayLogsText && todayLogsText.trim() !== '') {
     promptBody += `=== 本日の会話履歴 (時系列) ===\n${todayLogsText.trim()}\n\n`;
   }
-  promptBody += `=== ユーザーの最新発言 ===\n${userText || '（画像を受信しました。内容を確認してください）'}`;
+  const noTextImagePrompt =
+    inlineImages.length > 1
+      ? `（${inlineImages.length}枚の画像を受信しました。内容を確認してください）`
+      : '（画像を受信しました。内容を確認してください）';
+  promptBody += `=== ユーザーの最新発言 ===\n${userText || noTextImagePrompt}`;
 
   if (params.extendedCalendarMeta) {
     const meta = params.extendedCalendarMeta;
@@ -728,11 +756,11 @@ function buildChatPayload(params: {
   }
 
   const currentTurnParts: Array<Record<string, any>> = [];
-  if (inlineImage) {
+  for (const img of inlineImages) {
     currentTurnParts.push({
       inlineData: {
-        mimeType: inlineImage.mimeType,
-        data: inlineImage.data
+        mimeType: img.mimeType,
+        data: img.data
       }
     });
   }
@@ -1051,14 +1079,11 @@ export async function handleChatStream(
   const payload =
     typeof messagePayload === 'string' ? { text: messagePayload } : messagePayload || {};
   const userText = String(payload.text || '').trim();
-  const hasPhoto = Boolean(payload.imageBase64);
+  const inlineImages = extractInlineImages(payload);
+  const hasPhoto = inlineImages.length > 0;
   if (!userText && !hasPhoto) {
     return jsonResponse({ ok: false, error: 'メッセージまたは画像を入力してください。' }, 400);
   }
-
-  const inlineImage = hasPhoto
-    ? parseBase64Image(payload.imageBase64, payload.imageMimeType)
-    : null;
 
   const { readable, writable } = new TransformStream();
   const writer = writable.getWriter();
@@ -1079,16 +1104,15 @@ export async function handleChatStream(
 
       // 画像アップロードは Gemini 呼び出しと並列で実行開始
       const imageUploadPromise = hasPhoto
-        ? uploadBase64ImageToDrive(
-            env,
-            payload.imageBase64,
-            payload.imageMimeType || 'image/jpeg',
-            'chat_img'
-          ).catch((err) => {
-            console.error('Chat画像Drive保存エラー:', err);
-            return null;
-          })
-        : Promise.resolve(null);
+        ? Promise.all(
+            inlineImages.map((img, idx) =>
+              uploadBase64ImageToDrive(env, img.data, img.mimeType, 'chat_img').catch((err) => {
+                console.error(`Chat画像Drive保存エラー (${idx + 1}/${inlineImages.length}):`, err);
+                return null;
+              })
+            )
+          )
+        : Promise.resolve([] as Array<{ fileId: string; url: string } | null>);
 
       // コンテキストを並列取得
       const [
@@ -1200,7 +1224,7 @@ export async function handleChatStream(
       const chatModel = DEFAULT_CHAT_MODEL;
       const pass1Payload = buildChatPayload({
         userText,
-        inlineImage,
+        inlineImages,
         todayLogsText: todayLogsCondensed,
         memory,
         precomputed,
@@ -1268,7 +1292,7 @@ export async function handleChatStream(
 
         const pass2Payload = buildChatPayload({
           userText,
-          inlineImage,
+          inlineImages,
           todayLogsText: todayLogsCondensed,
           memory,
           precomputed,
@@ -1433,12 +1457,28 @@ export async function handleChatStream(
         console.error('メモリー更新エラー:', memErr);
       }
 
+      const uploadedResults = await imageUploadPromise;
+      const uploadedUrls = uploadedResults
+        .filter((r): r is { fileId: string; url: string } => Boolean(r && r.url))
+        .map((r) => r.url);
+      const failedUploadCount = inlineImages.length - uploadedUrls.length;
+      const imageUrl = uploadedUrls.join('\n');
+
+      const hasActionNotices = executedNotices.length > 0;
+      if (failedUploadCount > 0) {
+        const uploadWarn =
+          uploadedUrls.length > 0
+            ? `⚠️ 一部の画像保存に失敗しました（${uploadedUrls.length}/${inlineImages.length}枚保存）`
+            : `⚠️ 画像保存に失敗しました（0/${inlineImages.length}枚保存）`;
+        executedNotices.push(uploadWarn);
+      }
+
       const sc = aiResult.state_changes;
       const reactionEmoji = String(aiResult.reaction_emoji || '').trim() || '👍';
       let pureReplyText = stripManualNoticeLines(aiResult.reply_text || '');
       let mode: 'reaction' | 'reply' =
         aiResult.reply_mode === 'reaction' && !pureReplyText ? 'reaction' : 'reply';
-      if (executedNotices.length > 0) {
+      if (hasActionNotices) {
         mode = 'reply';
         if (!pureReplyText) pureReplyText = '承知しました。反映しておきました。';
       } else if (aiResult.reply_mode === 'reaction' && !pureReplyText) {
@@ -1458,9 +1498,6 @@ export async function handleChatStream(
         const desc = `[画像内容: ${String(aiResult.image_summary).trim()}]`;
         loggedUserText = loggedUserText ? `${loggedUserText}\n${desc}` : desc;
       }
-
-      const uploadedImg = await imageUploadPromise;
-      const imageUrl = uploadedImg?.url || '';
 
       const p1Stats = extractTokenStats(pass1Res.usage);
       const wsStats = extractTokenStats(webSearchContext?.usage);
@@ -1552,7 +1589,8 @@ export async function handleChatStream(
         replyText: mode === 'reply' ? pureReplyText : '',
         badges: parsedBadgesAndLinks.badges,
         docLinks: parsedBadgesAndLinks.docLinks,
-        imageUrl,
+        imageUrls: uploadedUrls,
+        imageUrl: uploadedUrls[0] || '',
         time: hhmm,
         nowStr,
         timestampStr: nowStr,

@@ -42,35 +42,80 @@ function renderNav() {
   if (comp) comp.classList.toggle('hidden', state.tab === 'home');
 }
 
-function handleChatPhotoSelect(ev) {
-  var file = ev.target && ev.target.files && ev.target.files[0];
-  if (!file) return;
-  compressImageToJpeg(file).then(function(res) {
-    state.pendingChatPhoto = res;
+var MAX_CHAT_PHOTOS = 5;
+
+function addChatPhotoFiles(fileList) {
+  var files = Array.prototype.slice.call(fileList || []).filter(Boolean);
+  if (files.length === 0) return;
+  if (!Array.isArray(state.pendingChatPhotos)) state.pendingChatPhotos = [];
+  var remaining = MAX_CHAT_PHOTOS - state.pendingChatPhotos.length;
+  if (remaining <= 0) {
+    showToast('写真は最大' + MAX_CHAT_PHOTOS + '枚まで添付できます');
+    return;
+  }
+  var overflowed = files.length > remaining;
+  var targets = overflowed ? files.slice(0, remaining) : files;
+  Promise.all(targets.map(function(file) {
+    return compressImageToJpeg(file)
+      .then(function(res) { return { ok: true, res: res }; })
+      .catch(function() { return { ok: false }; });
+  })).then(function(results) {
+    var failedCount = 0;
+    results.forEach(function(item) {
+      if (item.ok && item.res && state.pendingChatPhotos.length < MAX_CHAT_PHOTOS) {
+        state.pendingChatPhotos.push(item.res);
+      } else if (!item.ok) {
+        failedCount++;
+      }
+    });
     renderChatPhotoPreview();
-  }).catch(function() { showToast('画像を読み込めませんでした'); });
-  ev.target.value = '';
+    if (failedCount > 0 && overflowed) {
+      showToast(failedCount + '枚の画像を読み込めませんでした（上限' + MAX_CHAT_PHOTOS + '枚を超えた分はスキップ）');
+    } else if (failedCount > 0) {
+      showToast(failedCount + '枚の画像を読み込めませんでした');
+    } else if (overflowed) {
+      showToast('写真は最大' + MAX_CHAT_PHOTOS + '枚までです（超過分はスキップしました）');
+    }
+  });
+}
+
+function handleChatPhotoSelect(ev) {
+  var files = ev.target && ev.target.files;
+  if (files && files.length > 0) {
+    addChatPhotoFiles(files);
+  }
+  if (ev.target) ev.target.value = '';
+}
+
+function removeChatPhoto(idx) {
+  if (!Array.isArray(state.pendingChatPhotos)) return;
+  state.pendingChatPhotos.splice(idx, 1);
+  renderChatPhotoPreview();
 }
 
 function clearChatPhoto() {
-  state.pendingChatPhoto = null;
+  state.pendingChatPhotos = [];
   renderChatPhotoPreview();
 }
 
 function renderChatPhotoPreview() {
   var bar = document.getElementById('chatPhotoPreview');
   if (!bar) return;
-  if (!state.pendingChatPhoto) {
+  var photos = Array.isArray(state.pendingChatPhotos) ? state.pendingChatPhotos : [];
+  if (photos.length === 0) {
     bar.classList.add('hidden');
     bar.innerHTML = '';
     return;
   }
   bar.classList.remove('hidden');
-  bar.innerHTML =
-    '<div class="attach-thumb-wrap">' +
-      '<img src="' + state.pendingChatPhoto.dataUrl + '" class="attach-thumb" alt="添付写真" />' +
-      '<button type="button" onclick="clearChatPhoto()" class="attach-remove-btn" aria-label="写真を削除">×</button>' +
-    '</div>';
+  bar.innerHTML = photos.map(function(p, idx) {
+    return (
+      '<div class="attach-thumb-wrap">' +
+        '<img src="' + p.dataUrl + '" class="attach-thumb" alt="添付写真' + (idx + 1) + '" />' +
+        '<button type="button" onclick="removeChatPhoto(' + idx + ')" class="attach-remove-btn" aria-label="写真' + (idx + 1) + 'を削除">×</button>' +
+      '</div>'
+    );
+  }).join('');
 }
 
 function renderChat() {
@@ -114,11 +159,18 @@ function renderChat() {
     var bubCls = canDelete ? 'bubble is-deletable' : 'bubble';
 
     var parts = [];
-    var userImgs = (Array.isArray(m.imageUrls) && m.imageUrls.length > 0) ? m.imageUrls : (m.localPhotoUrl ? [m.localPhotoUrl] : []);
+    var userImgs = (Array.isArray(m.imageUrls) && m.imageUrls.length > 0)
+      ? m.imageUrls
+      : (Array.isArray(m.localPhotoUrls) && m.localPhotoUrls.length > 0)
+        ? m.localPhotoUrls
+        : (m.localPhotoUrl ? [m.localPhotoUrl] : []);
     if (m.userText || userImgs.length > 0) {
       var imgHtml = userImgs.map(function(u) {
         return '<img src="' + escapeHtml(u) + '" class="bubble-photo" alt="画像" onclick="event.stopPropagation();openImageLightbox(\'' + escapeJsAttr(u) + '\')" />';
       }).join('');
+      if (userImgs.length > 1) {
+        imgHtml = '<div class="bubble-photo-grid">' + imgHtml + '</div>';
+      }
       var uTextHtml = '';
       if (Array.isArray(m.tokens) && m.tokens.length > 0) {
         uTextHtml = m.tokens.map(function(tk) {
@@ -346,11 +398,11 @@ function submitTalkEditor() {
     if (t.type !== 'pill') return t.value;
     return (t.kind === 'tasks' && t.id) ? ('「' + t.label + '」(ID:' + t.id + ')') : ('「' + t.label + '」');
   }).join('').trim();
-  var photo = state.pendingChatPhoto;
-  if (!plainText && !photo) return;
+  var photos = Array.isArray(state.pendingChatPhotos) ? state.pendingChatPhotos.slice() : [];
+  if (!plainText && photos.length === 0) return;
 
   editor.innerHTML = '';
-  state.pendingChatPhoto = null;
+  state.pendingChatPhotos = [];
   renderChatPhotoPreview();
 
   var now = new Date();
@@ -360,14 +412,15 @@ function submitTalkEditor() {
     time: nowTime,
     userText: plainText,
     tokens: tokens,
-    localPhotoUrl: photo ? photo.dataUrl : '',
+    localPhotoUrls: photos.map(function(p) { return p.dataUrl; }),
+    localPhotoUrl: photos.length > 0 ? photos[0].dataUrl : '',
     imageUrls: [],
     reactionEmoji: '',
     aiText: '',
     badges: [],
     docLinks: []
   };
-  executeChatSend(msgObj, plainText, photo);
+  executeChatSend(msgObj, plainText, photos);
 }
 
 function finalizeChatResponse(msgObj, res, fallbackAiText) {
@@ -378,10 +431,14 @@ function finalizeChatResponse(msgObj, res, fallbackAiText) {
   msgObj.time = res.time || msgObj.time || '';
   if (res.logId) msgObj.logId = Number(res.logId);
   if (res.timestampStr || res.nowStr) msgObj.timestampStr = res.timestampStr || res.nowStr;
-  if (Array.isArray(res.imageUrls) && res.imageUrls.length > 0) {
+  if (Array.isArray(res.imageUrls)) {
     msgObj.imageUrls = res.imageUrls;
+    msgObj.localPhotoUrls = [];
+    msgObj.localPhotoUrl = '';
   } else if (res.imageUrl) {
     msgObj.imageUrls = [res.imageUrl];
+    msgObj.localPhotoUrls = [];
+    msgObj.localPhotoUrl = '';
   }
   applyServerStatePayload(res, { preferServerLowMode: true });
   saveLocalSnapshot();
@@ -401,9 +458,10 @@ function finalizeChatResponse(msgObj, res, fallbackAiText) {
   }
 }
 
-function appendChatErrorCard(msgObj, plainText, photo, err) {
+function appendChatErrorCard(msgObj, plainText, photos, err) {
+  var photoList = Array.isArray(photos) ? photos : (photos ? [photos] : []);
   var errId = 'ERR_' + Date.now();
-  state.failedPayloads[errId] = { msgObj: msgObj, plainText: plainText, photo: photo };
+  state.failedPayloads[errId] = { msgObj: msgObj, plainText: plainText, photos: photoList };
   state.messages.push({
     id: errId,
     isError: true,
@@ -413,7 +471,8 @@ function appendChatErrorCard(msgObj, plainText, photo, err) {
   scrollToChatBottom();
 }
 
-function executeChatSend(msgObj, plainText, photo) {
+function executeChatSend(msgObj, plainText, photos) {
+  var photoList = Array.isArray(photos) ? photos : (photos ? [photos] : []);
   if (state.messages.indexOf(msgObj) === -1) state.messages.push(msgObj);
   state.isSending = true;
   state.sendingStatusText = '';
@@ -422,13 +481,24 @@ function executeChatSend(msgObj, plainText, photo) {
   renderChat();
   scrollToChatBottom();
 
-  var chatPayload = {
-    text: plainText,
-    imageBase64: photo ? photo.base64 : '',
-    imageMimeType: photo ? photo.mimeType : ''
-  };
+  var isWorkers = typeof isWorkersApiUrl === 'function' && isWorkersApiUrl();
+  var chatPayload = isWorkers
+    ? {
+        text: plainText,
+        images: photoList.map(function(p) {
+          return { base64: p.base64, mimeType: p.mimeType };
+        })
+      }
+    : {
+        text: plainText,
+        images: photoList.map(function(p) {
+          return { base64: p.base64, mimeType: p.mimeType };
+        }),
+        imageBase64: photoList.length > 0 ? photoList[0].base64 : '',
+        imageMimeType: photoList.length > 0 ? photoList[0].mimeType : ''
+      };
 
-  if (typeof isWorkersApiUrl === 'function' && isWorkersApiUrl()) {
+  if (isWorkers) {
     var tempId = Date.now() + '_' + Math.random().toString(36).slice(2, 6);
     var streamMsgId = 'STREAM_' + tempId;
     var streamMsgObj = null;
@@ -501,7 +571,7 @@ function executeChatSend(msgObj, plainText, photo) {
         state.sendingStatusText = '';
         removeStreamDraft();
         if (!data || data.authorized === false) {
-          appendChatErrorCard(msgObj, plainText, photo, new Error((data && data.error) ? data.error : '認証エラー'));
+          appendChatErrorCard(msgObj, plainText, photoList, new Error((data && data.error) ? data.error : '認証エラー'));
           return;
         }
         finalizeChatResponse(msgObj, data, accumulatedText);
@@ -511,7 +581,7 @@ function executeChatSend(msgObj, plainText, photo) {
         state.isSending = false;
         state.sendingStatusText = '';
         removeStreamDraft();
-        appendChatErrorCard(msgObj, plainText, photo, err);
+        appendChatErrorCard(msgObj, plainText, photoList, err);
       }
     });
     return;
@@ -556,7 +626,7 @@ function executeChatSend(msgObj, plainText, photo) {
           .catch(function() {
             state.isSending = false;
             state.sendingStatusText = '';
-            appendChatErrorCard(msgObj, plainText, photo, err);
+            appendChatErrorCard(msgObj, plainText, photoList, err);
           });
       }, 1500);
     });
@@ -568,7 +638,8 @@ function retryFailedMessage(errId) {
   if (!saved) return;
   delete state.failedPayloads[errId];
   state.messages = state.messages.filter(function(m) { return m.id !== errId; });
-  executeChatSend(saved.msgObj, saved.plainText, saved.photo);
+  var restoredPhotos = Array.isArray(saved.photos) ? saved.photos : (saved.photo ? [saved.photo] : []);
+  executeChatSend(saved.msgObj, saved.plainText, restoredPhotos);
 }
 
 function restoreFailedMessage(errId) {
@@ -578,8 +649,9 @@ function restoreFailedMessage(errId) {
   state.messages = state.messages.filter(function(m) { return m.id !== errId && m.id !== saved.msgObj.id; });
   var editor = document.getElementById('talkEditor');
   if (editor) editor.textContent = saved.plainText;
-  if (saved.photo) {
-    state.pendingChatPhoto = saved.photo;
+  var restoredPhotos = Array.isArray(saved.photos) ? saved.photos : (saved.photo ? [saved.photo] : []);
+  if (restoredPhotos.length > 0) {
+    state.pendingChatPhotos = restoredPhotos.slice(0, MAX_CHAT_PHOTOS);
     renderChatPhotoPreview();
   }
   renderChat();
@@ -1066,15 +1138,12 @@ function bindComposerListeners() {
 
   editor.addEventListener('paste', function(e) {
     var items = (e.clipboardData && e.clipboardData.items) ? Array.from(e.clipboardData.items) : [];
-    var imgFile = items.filter(function(it) { return it.type && it.type.indexOf('image/') === 0; })
+    var imgFiles = items.filter(function(it) { return it.type && it.type.indexOf('image/') === 0; })
       .map(function(it) { return it.getAsFile(); })
-      .find(Boolean);
-    if (imgFile) {
+      .filter(Boolean);
+    if (imgFiles.length > 0) {
       e.preventDefault();
-      compressImageToJpeg(imgFile).then(function(res) {
-        state.pendingChatPhoto = res;
-        renderChatPhotoPreview();
-      }).catch(function() {});
+      addChatPhotoFiles(imgFiles);
     }
   });
 

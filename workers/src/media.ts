@@ -58,7 +58,7 @@ function decodeBase64ToBytes(
   }
 
   const prefix = String(filePrefix || 'pwa_img').replace(/[^a-zA-Z0-9_-]/g, '') || 'pwa_img';
-  const rand = Math.random().toString(36).slice(2, 6);
+  const rand = crypto.randomUUID().replace(/-/g, '').slice(0, 8);
   const fileName = `${prefix}_${formatJstCompact(new Date())}_${rand}.${ext}`;
 
   return { bytes, fileName, mimeType: resolvedMime };
@@ -83,9 +83,21 @@ function buildMultipartRelatedBody(
   return body;
 }
 
+const UPLOAD_RETRY_DELAYS_MS = [500, 1000];
+const PERMISSION_RETRY_DELAYS_MS = [500];
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isRetryableHttpStatus(status: number): boolean {
+  return status === 429 || status >= 500;
+}
+
 /**
  * Base64画像を Google Drive API v3 (multipart upload) で env.DRIVE_FOLDER_ID へ保存し、
  * anyone/reader 権限を付与して fileId と表示 URL を返す。
+ * 一時エラー（ネットワーク例外 / 429 / 5xx）に限り短いバックオフで自動リトライする。
  */
 export async function uploadBase64ImageToDrive(
   env: Env,
@@ -107,45 +119,99 @@ export async function uploadBase64ImageToDrive(
     boundary
   );
 
-  const uploadRes = await fetch(DRIVE_UPLOAD_ENDPOINT, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': `multipart/related; boundary=${boundary}`,
-    },
-    body: multipartBody,
-  });
+  let uploaded: DriveUploadResponse | null = null;
+  let lastUploadError: Error | null = null;
 
-  if (!uploadRes.ok) {
-    const errText = await uploadRes.text().catch(() => '');
-    throw new Error(`Google Drive upload failed: HTTP ${uploadRes.status} ${errText}`);
+  for (let attempt = 0; attempt <= UPLOAD_RETRY_DELAYS_MS.length; attempt++) {
+    try {
+      const uploadRes = await fetch(DRIVE_UPLOAD_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': `multipart/related; boundary=${boundary}`,
+        },
+        body: multipartBody,
+      });
+
+      if (!uploadRes.ok) {
+        const errText = await uploadRes.text().catch(() => '');
+        const httpErr = new Error(`Google Drive upload failed: HTTP ${uploadRes.status} ${errText}`);
+        if (isRetryableHttpStatus(uploadRes.status) && attempt < UPLOAD_RETRY_DELAYS_MS.length) {
+          lastUploadError = httpErr;
+          console.warn(
+            `Drive画像アップロード一時エラー (リトライ ${attempt + 1}/${UPLOAD_RETRY_DELAYS_MS.length}): HTTP ${uploadRes.status}`
+          );
+          await sleepMs(UPLOAD_RETRY_DELAYS_MS[attempt]);
+          continue;
+        }
+        throw httpErr;
+      }
+
+      uploaded = (await uploadRes.json()) as DriveUploadResponse;
+      lastUploadError = null;
+      break;
+    } catch (err) {
+      const errorObj = err instanceof Error ? err : new Error(String(err));
+      const isNonRetryableHttp =
+        errorObj.message.startsWith('Google Drive upload failed: HTTP ') &&
+        !isRetryableHttpStatus(
+          Number(errorObj.message.match(/HTTP (\d+)/)?.[1] || 0)
+        );
+      if (isNonRetryableHttp || attempt >= UPLOAD_RETRY_DELAYS_MS.length) {
+        throw errorObj;
+      }
+      lastUploadError = errorObj;
+      console.warn(
+        `Drive画像アップロード通信エラー (リトライ ${attempt + 1}/${UPLOAD_RETRY_DELAYS_MS.length}):`,
+        errorObj.message
+      );
+      await sleepMs(UPLOAD_RETRY_DELAYS_MS[attempt]);
+    }
   }
 
-  const uploaded = (await uploadRes.json()) as DriveUploadResponse;
-  if (!uploaded.id) {
+  if (lastUploadError) {
+    throw lastUploadError;
+  }
+  if (!uploaded || !uploaded.id) {
     throw new Error('Google Drive upload response missing file id');
   }
 
   const fileId = uploaded.id;
 
-  try {
-    const permRes = await fetch(`${DRIVE_FILES_ENDPOINT}/${encodeURIComponent(fileId)}/permissions`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        role: 'reader',
-        type: 'anyone',
-      }),
-    });
-    if (!permRes.ok) {
+  // ファイル作成成功後の権限付与はファイル重複作成を避けるため独立して最大1回リトライする
+  for (let attempt = 0; attempt <= PERMISSION_RETRY_DELAYS_MS.length; attempt++) {
+    try {
+      const permRes = await fetch(`${DRIVE_FILES_ENDPOINT}/${encodeURIComponent(fileId)}/permissions`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          role: 'reader',
+          type: 'anyone',
+        }),
+      });
+      if (permRes.ok) {
+        break;
+      }
       const permErr = await permRes.text().catch(() => '');
+      if (isRetryableHttpStatus(permRes.status) && attempt < PERMISSION_RETRY_DELAYS_MS.length) {
+        console.warn(`Drive画像共有設定一時エラー (リトライ ${attempt + 1}): HTTP ${permRes.status}`);
+        await sleepMs(PERMISSION_RETRY_DELAYS_MS[attempt]);
+        continue;
+      }
       console.warn(`Drive画像共有設定警告: HTTP ${permRes.status} ${permErr}`);
+      break;
+    } catch (shareErr) {
+      if (attempt < PERMISSION_RETRY_DELAYS_MS.length) {
+        console.warn(`Drive画像共有設定通信エラー (リトライ ${attempt + 1}):`, shareErr);
+        await sleepMs(PERMISSION_RETRY_DELAYS_MS[attempt]);
+        continue;
+      }
+      console.warn('Drive画像共有設定警告:', shareErr);
+      break;
     }
-  } catch (shareErr) {
-    console.warn('Drive画像共有設定警告:', shareErr);
   }
 
   return {

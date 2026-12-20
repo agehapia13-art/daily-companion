@@ -84,7 +84,7 @@
         <div id="sharedComposer" class="shared-composer hidden">
           <div id="chatPhotoPreview" class="attach-preview-bar hidden"></div>
           <div class="composer-row">
-            <input id="chatPhotoInput" type="file" accept="image/*" class="hidden" onchange="handleChatPhotoSelect(event)" />
+            <input id="chatPhotoInput" type="file" accept="image/*" multiple class="hidden" onchange="handleChatPhotoSelect(event)" />
             <button type="button" onclick="document.getElementById('chatPhotoInput').click()" class="attach-circle" aria-label="写真を添付"></button>
             <div id="talkEditor" class="talk-editor" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="メッセージ・リストをタップして挿入"></div>
             <button type="button" onclick="submitTalkEditor()" class="send-circle" aria-label="送信"></button>

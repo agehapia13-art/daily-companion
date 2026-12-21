@@ -123,15 +123,13 @@ export function createEmptyFastState(dayKey?: string): FastState {
     pausedSession: null,
     completedToday: {},
     dismissedToday: {},
-    isLowMode: false,
     triagedToday: false,
     lastAction: null,
     weatherFetchedAt: '',
     dailyBriefing: null,
     aiDeck: {
       generatedAt: '',
-      cards: [],
-      lowCards: []
+      cards: []
     },
     listCache: {
       updatedAt: '',
@@ -167,7 +165,10 @@ export function ensureLogicalDayBoundary(
   ) {
     normalized.dismissedToday = {};
   }
-  normalized.isLowMode = Boolean(normalized.isLowMode);
+  delete (normalized as unknown as Record<string, unknown>).isLowMode;
+  if (normalized.aiDeck && typeof normalized.aiDeck === 'object') {
+    delete (normalized.aiDeck as unknown as Record<string, unknown>).lowCards;
+  }
   normalized.triagedToday = Boolean(normalized.triagedToday);
 
   if (normalized.dayKey === currentDayKey) {
@@ -185,7 +186,6 @@ export function ensureLogicalDayBoundary(
   normalized.pausedSession = null;
   normalized.completedToday = {};
   normalized.dismissedToday = {};
-  normalized.isLowMode = false;
   normalized.triagedToday = false;
   return { state: normalized, rolledOver: true };
 }

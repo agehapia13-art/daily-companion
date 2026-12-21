@@ -55,12 +55,11 @@ var state = {
     pausedSession: null,
     completedToday: {},
     dismissedToday: {},
-    isLowMode: false,
     triagedToday: false,
     dailyBriefing: null,
-    aiDeck: { cards: [], lowCards: [] }
+    aiDeck: { cards: [] }
   },
-  composedDeck: { cards: [], lowCards: [] },
+  composedDeck: { cards: [] },
   reflection: null,
   showCustomForm: false,
   customDurMins: 30,
@@ -646,10 +645,9 @@ if (typeof window !== 'undefined') {
   });
 }
 
-function applyServerStatePayload(res, opts) {
+function applyServerStatePayload(res) {
   if (!res || res._stale) return;
   if (res.state) {
-    var preferServerLow = Boolean(opts && opts.preferServerLowMode);
     var prev = state.fastState || {};
     var sameDay = Boolean(prev.dayKey && res.state.dayKey && prev.dayKey === res.state.dayKey);
     var mergedCompleted = sameDay
@@ -668,9 +666,6 @@ function applyServerStatePayload(res, opts) {
     var keepClearedPaused = Boolean(!localPaused && res.state.pausedSession && lockActive);
     var briefingDismissed = sameDay && Boolean((prev.dailyBriefing && prev.dailyBriefing.dismissed) || mergedDismissed['__briefing__']);
     state.fastState = res.state;
-    if (!preferServerLow && sameDay && typeof prev.isLowMode === 'boolean') {
-      state.fastState.isLowMode = prev.isLowMode;
-    }
     state.fastState.completedToday = mergedCompleted;
     state.fastState.dismissedToday = mergedDismissed;
     if (briefingDismissed && state.fastState.dailyBriefing) {

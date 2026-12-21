@@ -73,7 +73,6 @@ export interface MidnightBatchSummary {
     done: boolean;
     dayKey?: string;
     cardsCount?: number;
-    lowCardsCount?: number;
   };
   errors: string[];
 }
@@ -619,8 +618,7 @@ export async function runMidnightBatch(
       summary.v2Reset = {
         done: true,
         dayKey: updatedState.dayKey,
-        cardsCount: updatedState.aiDeck.cards.length,
-        lowCardsCount: updatedState.aiDeck.lowCards.length
+        cardsCount: updatedState.aiDeck.cards.length
       };
       routinesSnapshotChanged = true;
     } catch (err) {

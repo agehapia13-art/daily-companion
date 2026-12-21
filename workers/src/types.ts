@@ -140,7 +140,6 @@ export interface FastState {
   pausedSession?: PausedSession | null;
   completedToday: Record<string, string | boolean>;
   dismissedToday: Record<string, string | boolean>;
-  isLowMode: boolean;
   triagedToday: boolean;
   lastAction: {
     title: string;
@@ -152,7 +151,6 @@ export interface FastState {
   aiDeck: {
     generatedAt: string;
     cards: DeckCard[];
-    lowCards: DeckCard[];
   };
   listCache: ListsSnapshot;
 }

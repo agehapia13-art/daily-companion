@@ -350,16 +350,12 @@ function sanitizeChatActionResult(parsed: any): any {
   }
 
   if (parsed.state_changes && typeof parsed.state_changes === 'object') {
-    if (typeof parsed.state_changes.mark_low_mode !== 'boolean') {
-      delete parsed.state_changes.mark_low_mode;
+    const cid = String(parsed.state_changes.completed_anchor_id || '').trim();
+    if (cid) {
+      parsed.state_changes = { completed_anchor_id: cid };
+    } else {
+      delete parsed.state_changes;
     }
-    if (
-      !parsed.state_changes.completed_anchor_id ||
-      !String(parsed.state_changes.completed_anchor_id).trim()
-    ) {
-      delete parsed.state_changes.completed_anchor_id;
-    }
-    if (Object.keys(parsed.state_changes).length === 0) delete parsed.state_changes;
   }
 
   parsed.need_web_search_query = String(parsed.need_web_search_query || '').trim();
@@ -1514,11 +1510,9 @@ export async function handleChatStream(
           ? await getWorkModeAndBoundary(env, now)
           : workBoundary;
       const lists = await buildListsSnapshot(env, undefined, now);
-      let lowModeToggled = false;
       const latestFastState = await mutateFastState(
         env,
         (latest) => {
-          lowModeToggled = false;
           if (chatCompletedIds.length > 0) {
             for (const cid of chatCompletedIds) {
               if (!latest.completedToday[cid]) {
@@ -1526,25 +1520,14 @@ export async function handleChatStream(
               }
             }
           }
-          if (sc && typeof sc === 'object') {
-            if (typeof sc.mark_low_mode === 'boolean') {
-              if (latest.isLowMode !== sc.mark_low_mode) {
-                lowModeToggled = true;
-              }
-              latest.isLowMode = sc.mark_low_mode;
-            }
-            if (sc.completed_anchor_id) {
-              latest.completedToday[String(sc.completed_anchor_id)] = true;
-            }
+          if (sc && typeof sc === 'object' && sc.completed_anchor_id) {
+            latest.completedToday[String(sc.completed_anchor_id)] = true;
           }
           latest.listCache = lists;
           return true;
         },
         now
       );
-      if (lowModeToggled) {
-        deckNeedsRefresh = true;
-      }
 
       const deck = composeHomeDeck(latestWorkBoundary.workMode, now, latestFastState);
       const shouldRefreshDeck =

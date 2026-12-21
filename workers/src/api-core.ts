@@ -1151,14 +1151,13 @@ export async function apiRefreshDeck(
   ctx: ExecutionContext,
   authKey: string,
   excludeIds?: string[],
-  options?: { mode?: 'replace' | 'append'; isLowMode?: boolean }
+  options?: { mode?: 'replace' | 'append' }
 ) {
   if (!verifyDashboardAccess(env, authKey)) {
     return unauthorizedPayload();
   }
 
   const isAppend = Boolean(options && options.mode === 'append');
-  const isLowMode = Boolean(options && options.isLowMode);
   const now = new Date();
   const [fastState, memory, workBoundary, todayLogs] = await Promise.all([
     loadFastState(env, now),
@@ -1170,8 +1169,7 @@ export async function apiRefreshDeck(
   const lists = await buildListsSnapshot(env, memory, now);
 
   const prevCards = (fastState.aiDeck && Array.isArray(fastState.aiDeck.cards)) ? fastState.aiDeck.cards : [];
-  const prevLowCards = (fastState.aiDeck && Array.isArray(fastState.aiDeck.lowCards)) ? fastState.aiDeck.lowCards : [];
-  const existingTitles = (isAppend && isLowMode ? prevLowCards : prevCards).map((c) => c.title);
+  const existingTitles = prevCards.map((c) => c.title);
   const excludes = (Array.isArray(excludeIds) ? excludeIds : []).concat(existingTitles);
 
   const freshDeck = await generateAiDeck(env, {
@@ -1194,8 +1192,6 @@ export async function apiRefreshDeck(
     (latest) => {
       const latestCards =
         latest.aiDeck && Array.isArray(latest.aiDeck.cards) ? latest.aiDeck.cards : [];
-      const latestLowCards =
-        latest.aiDeck && Array.isArray(latest.aiDeck.lowCards) ? latest.aiDeck.lowCards : [];
 
       if (isAppend) {
         const appendUnique = <T extends { id?: string; title?: string }>(
@@ -1224,10 +1220,7 @@ export async function apiRefreshDeck(
 
         latest.aiDeck = {
           generatedAt: freshDeck.generatedAt,
-          cards: isLowMode ? latestCards : appendUnique(latestCards, freshDeck.cards || []),
-          lowCards: isLowMode
-            ? appendUnique(latestLowCards, freshDeck.lowCards || [])
-            : latestLowCards
+          cards: appendUnique(latestCards, freshDeck.cards || [])
         };
       } else {
         const excludeSet: Record<string, boolean> = {};
@@ -1247,11 +1240,7 @@ export async function apiRefreshDeck(
 
         latest.aiDeck = {
           generatedAt: freshDeck.generatedAt,
-          cards: mergedCards,
-          lowCards:
-            freshDeck.lowCards && freshDeck.lowCards.length > 0
-              ? freshDeck.lowCards
-              : latestLowCards
+          cards: mergedCards
         };
       }
       return true;

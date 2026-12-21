@@ -64,29 +64,9 @@ const DECK_RESPONSE_SCHEMA = {
         },
         required: ['id', 'title', 'sub', 'mins', 'icon', 'linkedType', 'linkedId', 'isTriage']
       }
-    },
-    low_cards: {
-      type: 'ARRAY',
-      description: '「少しだるい」押下時用の極小負荷カード（現在の時間帯・場所・体調に合う3〜5件）',
-      items: {
-        type: 'OBJECT',
-        properties: {
-          id: { type: 'STRING' },
-          title: { type: 'STRING' },
-          sub: { type: 'STRING' },
-          mins: { type: 'INTEGER' },
-          icon: {
-            type: 'STRING',
-            enum: ['coffee', 'wind', 'home', 'droplet', 'book', 'music', 'sparkles', 'compass']
-          },
-          linkedType: { type: 'STRING', enum: ['none', 'task', 'stock', 'habit'] },
-          linkedId: { type: 'STRING' }
-        },
-        required: ['id', 'title', 'sub', 'mins', 'icon']
-      }
     }
   },
-  required: ['cards', 'low_cards']
+  required: ['cards']
 };
 
 function formatJstHm(now: Date): string {
@@ -186,14 +166,6 @@ export function formatUncompletedTasksForContext(uncompletedTasks: TaskSnapshotI
   }).join('\n');
 }
 
-function getFallbackLowCards(): DeckCard[] {
-  return [
-    { id: 'low_fb_water', icon: 'coffee', title: '温かい飲み物を一口飲む', sub: 'まずは座ったまま水分だけ', mins: 3, linkedType: 'none', linkedId: '' },
-    { id: 'low_fb_stretch', icon: 'wind', title: 'YouTubeで5分ストレッチ', sub: '肩・首を軽くほぐす', mins: 5, linkedType: 'none', linkedId: '' },
-    { id: 'low_fb_desk', icon: 'home', title: '机の上を1つだけ片付ける', sub: '目の前1つだけ整える', mins: 3, linkedType: 'none', linkedId: '' }
-  ];
-}
-
 function buildFallbackAiDeck(
   uncompletedTasks: TaskSnapshotItem[],
   pendingInput: StockSnapshotItem[],
@@ -252,8 +224,7 @@ function buildFallbackAiDeck(
   }
   return {
     generatedAt: formatJstIso(now),
-    cards,
-    lowCards: getFallbackLowCards()
+    cards
   };
 }
 
@@ -348,7 +319,7 @@ export function composeHomeDeck(
   workMode: WorkMode,
   now: Date,
   fastState: FastState
-): { cards: DeckCard[]; lowCards: DeckCard[] } {
+): { cards: DeckCard[] } {
   const completed = (fastState && fastState.completedToday) || {};
   const dismissed = (fastState && fastState.dismissedToday) || {};
   const isAvail = (c: DeckCard): boolean => Boolean(
@@ -358,9 +329,6 @@ export function composeHomeDeck(
   const anchors = buildRoutineAnchorCards(workMode, now, fastState);
   const aiCardsRaw = (fastState && fastState.aiDeck && Array.isArray(fastState.aiDeck.cards))
     ? fastState.aiDeck.cards
-    : [];
-  const aiLowRaw = (fastState && fastState.aiDeck && Array.isArray(fastState.aiDeck.lowCards))
-    ? fastState.aiDeck.lowCards
     : [];
 
   const aiCards = aiCardsRaw.filter(c => {
@@ -387,10 +355,8 @@ export function composeHomeDeck(
   pushUnique(anchors);
   pushUnique(normalAiCards);
 
-  const lowCards = aiLowRaw.filter(isAvail);
   return {
-    cards: merged,
-    lowCards: lowCards.length > 0 ? lowCards : getFallbackLowCards().filter(isAvail)
+    cards: merged
   };
 }
 
@@ -468,7 +434,7 @@ export function buildDailyBriefingObj(
 }
 
 /**
- * Gemini を使って現在の状況・終了見込み時刻に適応した aiDeck (cards + lowCards) を生成
+ * Gemini を使って現在の状況・終了見込み時刻に適応した aiDeck (cards) を生成
  */
 export async function generateAiDeck(
   env: Env,
@@ -610,7 +576,6 @@ export async function generateAiDeck(
 
     const parsed = JSON.parse(contentText) as {
       cards?: Array<Record<string, unknown>>;
-      low_cards?: Array<Record<string, unknown>>;
     };
 
     const habitByKey: Record<string, HabitSnapshotItem> = {};
@@ -619,9 +584,9 @@ export async function generateAiDeck(
       habitByKey[h.label] = h;
     }
 
-    const sanitizeCard = (c: Record<string, unknown>, idx: number, isLow: boolean): DeckCard => {
+    const sanitizeCard = (c: Record<string, unknown>, idx: number): DeckCard => {
       const isTriage = Boolean(c.isTriage);
-      let id = String(c.id || `${isLow ? 'low_' : 'ai_'}${Date.now()}_${idx}`);
+      let id = String(c.id || `ai_${Date.now()}_${idx}`);
       const linkedType = String(c.linkedType || 'none');
       let linkedId = String(c.linkedId || '');
       let cycleStampLabel = String(c.cycleStampLabel || '');
@@ -642,7 +607,7 @@ export async function generateAiDeck(
         id,
         title: String(c.title || '').trim(),
         sub: String(c.sub || '').trim(),
-        mins: parsePositiveEstimatedMins(c.mins) || (isLow ? 5 : 20),
+        mins: parsePositiveEstimatedMins(c.mins) || 20,
         icon: String(c.icon || 'compass'),
         linkedType,
         linkedId,
@@ -654,10 +619,7 @@ export async function generateAiDeck(
     };
 
     const cards = Array.isArray(parsed.cards)
-      ? parsed.cards.map((c, i) => sanitizeCard(c, i, false)).filter(c => c.title)
-      : [];
-    const lowCards = Array.isArray(parsed.low_cards)
-      ? parsed.low_cards.map((c, i) => sanitizeCard(c, i, true)).filter(c => c.title)
+      ? parsed.cards.map((c, i) => sanitizeCard(c, i)).filter(c => c.title)
       : [];
 
     if (cards.length === 0) {
@@ -666,8 +628,7 @@ export async function generateAiDeck(
 
     return {
       generatedAt: formatJstIso(now),
-      cards,
-      lowCards: lowCards.length > 0 ? lowCards : getFallbackLowCards()
+      cards
     };
   } catch (err) {
     console.error('generateAiDeck エラー (フォールバック使用):', err instanceof Error ? err.message : String(err));

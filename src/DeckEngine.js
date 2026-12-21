@@ -32,29 +32,9 @@ const DECK_RESPONSE_SCHEMA = {
         },
         required: ['id', 'title', 'sub', 'mins', 'icon', 'linkedType', 'linkedId', 'isTriage']
       }
-    },
-    low_cards: {
-      type: 'ARRAY',
-      description: '「少しだるい」押下時用の極小負荷カード（現在の時間帯・場所・体調に合う3〜5件）',
-      items: {
-        type: 'OBJECT',
-        properties: {
-          id: { type: 'STRING' },
-          title: { type: 'STRING' },
-          sub: { type: 'STRING' },
-          mins: { type: 'INTEGER' },
-          icon: {
-            type: 'STRING',
-            enum: ['coffee', 'wind', 'home', 'droplet', 'book', 'music', 'sparkles', 'compass']
-          },
-          linkedType: { type: 'STRING', enum: ['none', 'task', 'stock', 'habit'] },
-          linkedId: { type: 'STRING' }
-        },
-        required: ['id', 'title', 'sub', 'mins', 'icon']
-      }
     }
   },
-  required: ['cards', 'low_cards']
+  required: ['cards']
 };
 
 function getDefaultPromptDeck() {
@@ -74,11 +54,7 @@ function getDefaultPromptDeck() {
    - 本業勤務中の時間帯は私生活タスクや余暇の無理な提案を抑え、休憩・退勤後の見通しに合わせる。
 5. 引き算カード（isTriage: true）：
    - 残余時間に対して当日/期限超過タスクが過密である場合、気圧急降下アラート（TRUE）がある場合、または直近ログに疲労・低調サインがある場合のみ、先頭に \`isTriage: true\`（\`rightLabel: "引き算"\`）のカードを1枚だけ組み込み、明日以降へ回すべき \`triageTaskIds\` を指定する。通常余裕がある時は出さない。
-6. 低負荷予備カード（low_cards: 3〜5件）：
-   - ユーザーが「少しだるい」をタップした瞬間に待ち時間ゼロで切り替える予備カード。
-   - 【時間軸】（朝/日中/夕方/夜・就寝前）、【直前完了】、【本日のログ要約】に記載された事実のみを根拠に、座ったまま・3〜10分で無理なくできる汎用的な小休止（水分補給、深呼吸、姿勢リセット、環境調整など）を3〜5件用意する。
-   - 【プロファイル】の職業・属性から連想した未実施作業のケアは提案せず、実際に直前まで行っていた作業へのケアが必要な場合のみ【直前完了】や【本日のログ要約】の事実に沿って提案する。
-7. トーン：
+6. トーン：
    - タイトルは簡潔に、サブ説明（sub）は押し付けや説教（「〜しましょう！」の連呼や小言）を避け、さっぱりとした等身大の視点で次の一歩を示す。`;
 }
 
@@ -206,13 +182,12 @@ function buildFallbackAiDeck_(uncompletedTasks, pendingInput, habits, todayStr) 
   }
   return {
     generatedAt: Utilities.formatDate(new Date(), 'Asia/Tokyo', "yyyy-MM-dd'T'HH:mm:ss+09:00"),
-    cards: cards,
-    lowCards: getFallbackLowCards_()
+    cards: cards
   };
 }
 
 /**
- * Gemini を使って現在の状況・終了見込み時刻に適応した aiDeck (cards + lowCards) を生成
+ * Gemini を使って現在の状況・終了見込み時刻に適応した aiDeck (cards) を生成
  * @param {Object=} opts
  *   - reason: 'midnight_init' | 'evening_batch' | 'start_action' | 'refresh' | 'chat_update' | 'bootstrap_fallback'
  *   - now: Date
@@ -224,7 +199,7 @@ function buildFallbackAiDeck_(uncompletedTasks, pendingInput, habits, todayStr) 
  *   - startedCard: Object|null (apiStartAction時)
  *   - excludeTitles: Array<string> (refresh時)
  *   - useFlashModel: boolean
- * @return {{ cards: Array<Object>, lowCards: Array<Object>, generatedAt: string }}
+ * @return {{ cards: Array<Object>, generatedAt: string }}
  */
 function generateAiDeck(opts) {
   const o = opts || {};
@@ -352,8 +327,8 @@ function generateAiDeck(opts) {
       habitByKey[h.id] = h;
       habitByKey[h.label] = h;
     });
-    const sanitizeCard = (c, idx, isLow) => {
-      let id = String(c.id || ((isLow ? 'low_' : 'ai_') + Date.now() + '_' + idx));
+    const sanitizeCard = (c, idx) => {
+      let id = String(c.id || ('ai_' + Date.now() + '_' + idx));
       const linkedType = c.linkedType || 'none';
       let linkedId = String(c.linkedId || '');
       let cycleStampLabel = String(c.cycleStampLabel || '');
@@ -369,7 +344,7 @@ function generateAiDeck(opts) {
         id: id,
         title: String(c.title || '').trim(),
         sub: String(c.sub || '').trim(),
-        mins: parsePositiveEstimatedMins_(c.mins) || (isLow ? 5 : 20),
+        mins: parsePositiveEstimatedMins_(c.mins) || 20,
         icon: c.icon || 'compass',
         linkedType: linkedType,
         linkedId: linkedId,
@@ -381,10 +356,7 @@ function generateAiDeck(opts) {
     };
 
     const cards = Array.isArray(parsed.cards)
-      ? parsed.cards.map((c, i) => sanitizeCard(c, i, false)).filter(c => c.title)
-      : [];
-    const lowCards = Array.isArray(parsed.low_cards)
-      ? parsed.low_cards.map((c, i) => sanitizeCard(c, i, true)).filter(c => c.title)
+      ? parsed.cards.map((c, i) => sanitizeCard(c, i)).filter(c => c.title)
       : [];
 
     if (cards.length === 0) {
@@ -393,8 +365,7 @@ function generateAiDeck(opts) {
 
     return {
       generatedAt: Utilities.formatDate(now, 'Asia/Tokyo', "yyyy-MM-dd'T'HH:mm:ss+09:00"),
-      cards: cards,
-      lowCards: lowCards.length > 0 ? lowCards : getFallbackLowCards_()
+      cards: cards
     };
   } catch (err) {
     Logger.log('generateAiDeck エラー (フォールバック使用): ' + err.message);

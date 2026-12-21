@@ -16,10 +16,7 @@ function getActiveTaskIdSet() {
 function findDeckCardById(cardId) {
   if (!cardId || !state.composedDeck) return null;
   var cards = state.composedDeck.cards || [];
-  var found = cards.find(function(c) { return c && c.id === cardId; });
-  if (found) return found;
-  var lowCards = state.composedDeck.lowCards || [];
-  return lowCards.find(function(c) { return c && c.id === cardId; }) || null;
+  return cards.find(function(c) { return c && c.id === cardId; }) || null;
 }
 
 function isDeckCardAvailable(c, completed, dismissed, activeTaskIds) {
@@ -36,9 +33,7 @@ function getAvailableDeckCards() {
   var completed = state.fastState.completedToday || {};
   var dismissed = state.fastState.dismissedToday || {};
   var activeTaskIds = getActiveTaskIdSet();
-  var pool = state.fastState.isLowMode
-    ? (state.composedDeck.lowCards || [])
-    : (state.composedDeck.cards || []);
+  var pool = state.composedDeck.cards || [];
   return pool.filter(function(c) {
     if (state.fastState.pausedSession && c.id === state.fastState.pausedSession.id) return false;
     if (!isDeckCardAvailable(c, completed, dismissed, activeTaskIds)) return false;
@@ -327,7 +322,6 @@ function renderHomeBody_() {
   parts.push(
     '<div class="subtle-actions">' +
       '<button onclick="toggleCustomForm()" class="text-link primary-link">' + getIconSvg('plus', 13) + ' 自分で始める</button>' +
-      '<button onclick="toggleLowMode()" class="text-link">' + getIconSvg('cloud', 13) + ' ' + (state.fastState.isLowMode ? '通常に戻す' : '少しだるい') + '</button>' +
     '</div>'
   );
 
@@ -403,14 +397,13 @@ function stepDeckPage(delta) {
 
 function generateMoreDeckCards() {
   if (state.isRefreshingDeck) return;
-  var isLow = Boolean(state.fastState.isLowMode);
   var beforeCount = getAvailableDeckCards().length;
-  var rawCards = isLow ? (state.composedDeck.lowCards || []) : (state.composedDeck.cards || []);
+  var rawCards = state.composedDeck.cards || [];
   var excludeIds = rawCards.map(function(c) { return c.id; });
   state.isRefreshingDeck = true;
   state.openSwipeId = null;
   renderHome();
-  runMutationApi('apiRefreshDeck', state.authKey, excludeIds, { mode: 'append', isLowMode: isLow })
+  runMutationApi('apiRefreshDeck', state.authKey, excludeIds, { mode: 'append' })
     .then(function(res) {
       state.isRefreshingDeck = false;
       if (res && res.authorized && !res._stale) {
@@ -429,14 +422,6 @@ function generateMoreDeckCards() {
       showToast('候補の生成に失敗しました');
       renderHome();
     });
-}
-
-function toggleLowMode() {
-  state.openSwipeId = null;
-  state.deckPage = 0;
-  state.fastState.isLowMode = !state.fastState.isLowMode;
-  saveLocalSnapshot();
-  renderHome();
 }
 
 function dismissCardToday(cardId) {

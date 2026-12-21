@@ -349,7 +349,7 @@ function dailyMidnightBatch() {
       aiDeck: fastState.aiDeck,
       listCache: fastState.listCache
     };
-    Logger.log(`v2 初期化完了 (dayKey: ${fastState.dayKey}, cards: ${fastState.aiDeck.cards.length}, lowCards: ${fastState.aiDeck.lowCards.length})`);
+    Logger.log(`v2 初期化完了 (dayKey: ${fastState.dayKey}, cards: ${fastState.aiDeck.cards.length})`);
   } catch (v2Err) {
     Logger.log('v2 初期化エラー: ' + v2Err.message);
   }

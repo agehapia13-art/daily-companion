@@ -26,15 +26,13 @@ function createEmptyFastState_(dayKey) {
     activeSession: null,
     completedToday: {},
     dismissedToday: {},
-    isLowMode: false,
     triagedToday: false,
     lastAction: null,
     weatherFetchedAt: '',
     dailyBriefing: null,
     aiDeck: {
       generatedAt: '',
-      cards: [],
-      lowCards: []
+      cards: []
     },
     listCache: {
       updatedAt: '',
@@ -60,6 +58,10 @@ function ensureLogicalDayBoundary(state, nowOpt) {
   }
 
   const normalized = Object.assign(createEmptyFastState_(currentDayKey), state);
+  delete normalized.isLowMode;
+  if (normalized.aiDeck && typeof normalized.aiDeck === 'object') {
+    delete normalized.aiDeck.lowCards;
+  }
   if (normalized.dayKey === currentDayKey) {
     return { state: normalized, rolledOver: false };
   }
@@ -73,7 +75,6 @@ function ensureLogicalDayBoundary(state, nowOpt) {
   normalized.activeSession = preservedSleep;
   normalized.completedToday = {};
   normalized.dismissedToday = {};
-  normalized.isLowMode = false;
   normalized.triagedToday = false;
   return { state: normalized, rolledOver: true };
 }
@@ -358,23 +359,11 @@ function buildRoutineAnchorCards(workMode, now, fastState) {
 }
 
 /**
- * 緊急フォールバック用の低負荷カード（aiDeck.lowCards が未生成時のみ使用）
- * @return {Array<Object>}
- */
-function getFallbackLowCards_() {
-  return [
-    { id: 'low_fb_water', icon: 'coffee', title: '温かい飲み物を一口飲む', sub: 'まずは座ったまま水分だけ', mins: 3 },
-    { id: 'low_fb_stretch', icon: 'wind', title: 'YouTubeで5分ストレッチ', sub: '肩・首を軽くほぐす', mins: 5 },
-    { id: 'low_fb_desk', icon: 'home', title: '机の上を1つだけ片付ける', sub: '目の前1つだけ整える', mins: 3 }
-  ];
-}
-
-/**
  * アンカーカードと AI デッキを統合し、Home 表示候補リストを組み立てる
  * @param {string} workMode
  * @param {Date} now
  * @param {Object} fastState
- * @return {{ cards: Array<Object>, lowCards: Array<Object> }}
+ * @return {{ cards: Array<Object> }}
  */
 function composeHomeDeck(workMode, now, fastState) {
   const completed = (fastState && fastState.completedToday) || {};
@@ -384,9 +373,6 @@ function composeHomeDeck(workMode, now, fastState) {
   const anchors = buildRoutineAnchorCards(workMode, now, fastState);
   const aiCardsRaw = (fastState && fastState.aiDeck && Array.isArray(fastState.aiDeck.cards))
     ? fastState.aiDeck.cards
-    : [];
-  const aiLowRaw = (fastState && fastState.aiDeck && Array.isArray(fastState.aiDeck.lowCards))
-    ? fastState.aiDeck.lowCards
     : [];
 
   const aiCards = aiCardsRaw.filter(c => {
@@ -415,10 +401,8 @@ function composeHomeDeck(workMode, now, fastState) {
   pushUnique(anchors);
   pushUnique(normalAiCards);
 
-  const lowCards = aiLowRaw.filter(isAvail);
   return {
-    cards: merged,
-    lowCards: lowCards.length > 0 ? lowCards : getFallbackLowCards_().filter(isAvail)
+    cards: merged
   };
 }
 

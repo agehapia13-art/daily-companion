@@ -1,6 +1,6 @@
 # 📐 Companion Cockpit (Daily Companion v2) — システム全体設計仕様書
 
-> **最終更新**: 2026-12-20 16:22 JST
+> **最終更新**: 2026-12-21 23:00 JST
 
 本仕様書は、[GRAND_DESIGN.md](GRAND_DESIGN.md) の思想に基づき構築する **マイコックピット（Companion Cockpit v2 / 旧称: 生活伴走システム）** の全体像・アーキテクチャ・画面仕様・データモデル・API・AI稼働設計・外部連携・運用仕様を定義する。PWA アプリ名（`manifest.json`）・`<title>`・プロンプト内の自称は **「マイコックピット」**（コックピット計器モチーフのベクターアイコン）に統一する。
 
@@ -119,7 +119,6 @@ flowchart LR
   "dismissedToday": {
     "T_room": true
   },
-  "isLowMode": false,
   "triagedToday": false,
   "lastAction": {
     "title": "夕食",
@@ -138,8 +137,7 @@ flowchart LR
   "weatherFetchedAt": "2026-11-19T05:00:05+09:00",
   "aiDeck": {
     "generatedAt": "2026-11-19T17:00:00+09:00",
-    "cards": [],
-    "lowCards": []
+    "cards": []
   },
   "listCache": {
     "updatedAt": "2026-11-19T20:15:00+09:00",
@@ -153,7 +151,7 @@ flowchart LR
 
 - **日次境界（03:00 JST）のルール**:
   - `dayKey` は「03:00〜翌02:59」を同一論理日として扱う（例：11/20 01:30 の `dayKey` は `"2026-11-19"`）。
-  - 論理日が変わった際（`03:00` 以降）：`completedToday`, `dismissedToday`, `triagedToday`, `isLowMode` はクリアする。
+  - 論理日が変わった際（`03:00` 以降）：`completedToday`, `dismissedToday`, `triagedToday` はクリアする。
   - **日跨ぎ「就寝」セッションの保護**: `activeSession && activeSession.isSleepCard === true` の場合、00:00 および 03:00 境界を跨いでも `activeSession` は**絶対にクリアしない**（前日日報は就寝開始時刻までを集計し、翌朝の「起きた」押下で睡眠時間計算・起床ログ記録・セッションクリア・朝ブリーフィング表示へ移行する）。
 
 ### 3.3 スプレッドシート互換スキーマ（v1 互換 ＋ v2 後方互換拡張）
@@ -201,11 +199,10 @@ Sheer Frosted Glass・リアルタイム `<canvas>` Fluid Mist 背景・ライ�
    - `dailyBriefing` が当日未破棄かつ非進行中の場合に表示。`×` で閉じるか、何か行動を開始した時点で非表示にする。
 3. **通常状態（カードデッキ・最大3枚/ページ＋双方向ページネーション）**:
    - 生活ルーティンテンプレート＋事前キャッシュされた `aiDeck` の有効カード末尾に「別の候補を生成する」カード（1枠）を結合した配列を1ページ3枚で分割表示し、2ページ以上の場合はカード直下にページャー（前へ・ページドット＋`1 / N`・次へ）を表示して前後を自由に行き来できるようにする（引き算カード該当時は先頭に Opal Prism スタイルで強調表示）。
-   - **タップ**: 行動開始（Focus 画面へ遷移）。引き算カードタップ時は対象タスクを一括リスケ＋Chat ログへ記録＋トースト通知。末尾の「別の候補を生成する」タップ時は既存カードを保持したまま `apiRefreshDeck(..., { mode: 'append', isLowMode })` で新規候補を末尾へ追記し、現在ページ位置を維持して新しいカードを表示する。
+   - **タップ**: 行動開始（Focus 画面へ遷移）。引き算カードタップ時は対象タスクを一括リスケ＋Chat ログへ記録＋トースト通知。末尾の「別の候補を生成する」タップ時は既存カードを保持したまま `apiRefreshDeck(..., { mode: 'append' })` で新規候補を末尾へ追記し、現在ページ位置を維持して新しいカードを表示する。
    - **左スワイプ（または「今日は提案しない」ボタン）**: `dismissedToday` に登録し、次候補を繰り上げる（※「別の候補を生成する」カードはスワイプ対象外）。
    - **下部サブアクション**:
      - `自分で始める`: タイトル入力＋**1本の非線形スライダー（`5分 / 10分 / 15分 / 30分 / 45分 / 1時間 / 1.5時間 / 2時間 / 2.5時間 / 3時間 / 4時間 / 6時間`、初期値 `30分`、数値ラベルのみのシンプル表示）**を展開して自由行動でタイマー開始。
-     - `少しだるい / 通常に戻す`: 低負荷モード（`isLowMode`）切替。**AI がその時間帯・状況に合わせて事前生成・キャッシュ済みの `aiDeck.lowCards`（3〜5件）へ待ち時間 0ms で切り替える**（未生成時のみコード側フォールバックを使用）。切替時は1ページ目へ戻る。
 4. **進行中状態（Focus）**:
    - クリスタルダイヤル内に経過時間（`MM:SS`、1時間超時は `HH:MM:SS` 相当）を表示。
    - **60分経過の優しい通知**: `elapsed >= 60分` かつ業務ブロック・就寝カードでない場合のみ、`そろそろ一息入れませんか` のソフトバッジを表示。
@@ -256,8 +253,7 @@ Sheer Frosted Glass・リアルタイム `<canvas>` Fluid Mist 背景・ライ�
 - **AI側（コード正本 `prompt_deck` × `memory.lifestyle_habits` 等）が作るもの**:
   1. **日中〜夜の生活カードと柔軟な状況調整**: `お湯張り` と `入浴`（浴槽ブラシ→お湯張り→入浴〜ドライヤー・ケア一式で約1時間）の分離、休日の `17:00〜18:00 お風呂 → 18:00〜19:00 夕食` の傾向（**ただしイベント・外出予定がある日は柔軟に変化**）、長時間の音作業・ディレクション後の「無音で耳を休める時間」等を、`lifestyle_habits` と当日カレンダーを参照して生成する（なお洗濯は家族担当のため原則本人カードに出さない）。
   2. **5領域の余白提案（`aiDeck.cards` 6〜9件）**: `tasks` / `input_stock` / `cycle_stamps` / `skill_options` / `ideal_self` からその時の状況に適した候補を生成。
-  3. **低負荷モード予備カード（`aiDeck.lowCards` 3〜5件）**: 「少しだるい」押下時に毎回同じ内容にならないよう、現在の時間帯・場所・体調に合う極小負荷カードを同時事前生成してキャッシュする。
-  4. **引き算カード（`isTriage: true`）**: 残余時間超過・低気圧・疲労サイン時に生成。
+  3. **引き算カード（`isTriage: true`）**: 残余時間超過・低気圧・疲労サイン時に生成。
   - ※なお、未予定の思いつき外出については Chat での特別検知を作らず、ユーザー自身が Home の「自分で始める」から開始する。
 
 ### 5.3 次の境界カウントダウン算出
@@ -279,9 +275,9 @@ Sheer Frosted Glass・リアルタイム `<canvas>` Fluid Mist 背景・ライ�
 
 | # | タイミング | 想定モデル | 実行箇所・狙い |
 | :--- | :--- | :--- | :--- |
-| **1** | **深夜バッチ（`03:00`）**<br>＋朝初回起動時未生成フォールバック | `gemini-3.8-flash` | 日報/月報生成、中長期記憶代謝、**朝のブリーフィング＋午前用 `aiDeck`（`cards` 6〜9件 ＋ `lowCards` 3〜5件）**の事前生成。 |
-| **2** | **夕方パッチ（`17:00`）** | `gemini-3.5-flash-lite` | 午後の勤務中（13:00〜19:00）や休日にアプリ未操作でも、夕方〜退勤後に備えて夜の生活・余白・引き算に向けた `aiDeck`（`cards` ＋ `lowCards`）を最新化。 |
-| **3** | **行動開始時（`apiStartAction`）**<br>※業務ブロック・`isSleepCard` 除く | `gemini-3.5-flash-lite` | タイマー画面遷移の裏で実行。今始めた行動と終了見込み時刻・状況から**次の `aiDeck`（`cards` ＋ `lowCards` ＋必要時の引き算）**を再編成し、完了時の待ち時間 0ms と画面書き換わり防止を両立。 |
+| **1** | **深夜バッチ（`03:00`）**<br>＋朝初回起動時未生成フォールバック | `gemini-3.8-flash` | 日報/月報生成、中長期記憶代謝、**朝のブリーフィング＋午前用 `aiDeck`（`cards` 6〜9件）**の事前生成。 |
+| **2** | **夕方パッチ（`17:00`）** | `gemini-3.5-flash-lite` | 午後の勤務中（13:00〜19:00）や休日にアプリ未操作でも、夕方〜退勤後に備えて夜の生活・余白・引き算に向けた `aiDeck`（`cards`）を最新化。 |
+| **3** | **行動開始時（`apiStartAction`）**<br>※業務ブロック・`isSleepCard` 除く | `gemini-3.5-flash-lite` | タイマー画面遷移の裏で実行。今始めた行動と終了見込み時刻・状況から**次の `aiDeck`（`cards` ＋必要時の引き算）**を再編成し、完了時の待ち時間 0ms と画面書き換わり防止を両立。 |
 | **4** | **末尾「別の候補を生成する」タップ時（`apiRefreshDeck`）** | `gemini-3.5-flash-lite` | 既存候補を保持したまま、既出タイトルを除外した別角度の候補を末尾へ追記生成。 |
 | **5** | **Chat 送信時（`apiSendChat`）** | `gemini-3.5-flash-lite`<br>（原則1段。Web検索/広域予定参照時のみオンデマンド2段。`memory.backend_model` 指定可） | マルチモーダル画像解析・意図理解・DB/カレンダー/Docs操作・スタンプ/返信生成・必要時 `aiDeck` 再編成を基本1パスで実行。 |
 
@@ -289,14 +285,14 @@ Sheer Frosted Glass・リアルタイム `<canvas>` Fluid Mist 背景・ライ�
 - 機械的な枠割り当て（「1枚目＝タスク、2枚目＝趣味」等）は行わず、コード正本（[workers/src/prompts.ts](workers/src/prompts.ts) / 深夜バッチ用 `src/DeckEngine.js`）の **`getDefaultPromptDeck()`** を基に生成する。
 - **入力コンテキスト**: 現在日時、勤務モード、次の境界までの可処分時間、直前行動と経過時間 $\Delta t$、直近ログ、`weather_info` / `pressure_alert`、未完了 `tasks`、未消化 `input_stock`、`cycle_stamps`（経過日数）、`ideal_self`、`lifestyle_habits`、`skill_options`、`rolling_memory`、`completedToday` / `dismissedToday`。
 - **選定原則（[GRAND_DESIGN.md](GRAND_DESIGN.md) 準拠）**:
-  - 心身・時間・場所フィルタを最優先とし、余力がある時に `ideal_self`（ありたい姿）と全5領域のバランス・疎遠度合いを考慮して、今この瞬間に適した候補を優先度順に **通常 `cards` 6〜9件** と **低負荷 `lowCards` 3〜5件** 同時生成する。
+  - 心身・時間・場所フィルタを最優先とし、余力がある時に `ideal_self`（ありたい姿）と全5領域のバランス・疎遠度合いを考慮して、今この瞬間に適した候補を優先度順に **`cards` 6〜9件** を生成する。
   - 非タスク領域（身体ケア・創作/スキル・文化インプット等）は **`cycle_stamps`（Habits、`HABIT_<項目名>`）を優先候補** とし、`input_stock` は Habits の下位・具体例プールとして扱う（対応する習慣領域が当日〜前日等の直近実施済みなら見送り、該当する習慣カードを提示する場合は `sub` に作品名等の具体例を添えるか Habit 候補の後の補足にとどめる）。
   - 本業勤務中・就寝移行時は私生活タスクや余暇の無理な提案を混ぜない。
 - **引き算カード（Triage）の生成と実行**:
   - 残余時間に対して当日タスクが超過している、または `pressure_alert === 'TRUE'` や直近ログに疲労・低調サインがある場合、AI がデッキ先頭候補として `isTriage: true` カード（例：「今夜は1件だけに絞る」、残すタスクと明日に回す `triageTaskIds` を内包）を組み込む。
   - ユーザーが引き算カードをタップした場合（または確認実行時）、`triageTaskIds` の期限を翌日へ一括更新し、Chat ログに静かな実行記録を残す。
 - **Home 表示時の合成**:
-  - `triageCards`（引き算）を最上位に置き、続いて `aiDeck.cards`（`isLowMode` 時は `aiDeck.lowCards`、同一論理日の同期時はローカルの `isLowMode` を維持）の順序をそのまま採用する。コード側のアンカー（朝・勤務・昼食・夕食・入浴・就寝）は AI へ候補として渡しており、AI が未配置のもののみ後方へ補完し、末尾に「別の候補を生成する」カード（1枠）を結合して3枚ずつページネーション表示する。
+  - `triageCards`（引き算）を最上位に置き、続いて `aiDeck.cards` の順序をそのまま採用する。コード側のアンカー（朝・勤務・昼食・夕食・入浴・就寝）は AI へ候補として渡しており、AI が未配置のもののみ後方へ補完し、末尾に「別の候補を生成する」カード（1枠）を結合して3枚ずつページネーション表示する。
 
 ### 6.3 Chat 処理・返信ポリシー
 1. **口調とパーソナリティ**: `memory.custom_system_prompt`（**さっぱりとした等身大の敬体、情緒的な慰めや定型の労い・前置きは最小限にとどめ、要点へ端的に入る**）を最優先順守する。
@@ -307,14 +303,14 @@ Sheer Frosted Glass・リアルタイム `<canvas>` Fluid Mist 背景・ライ�
 4. **返信ルール（3分類）**:
    - **DB操作・リスケ**（タスク追加・**見込み時間変更**・期限変更・完了修正・買物追加・ストック追加・カレンダー予定操作・周期スタンプ更新・メモリー更新・**Google Docs/Drive プロジェクト連携**等）: 対象データを更新し、**短い確認返信＋静かなバッジ（`badges`）・Docsリンクを必ず返す**。操作に伴いデッキ再編成が必要な場合は `aiDeck` も更新する。
    - **相談・調べ物**: 外部検索が必要な場合はオンデマンド `google_search` の結果を踏まえ、共感的／実務的な**返信を必ず返す**（行動の押し付け提案はしない）。
-   - **日常のつぶやき・感想**: **スタンプ反応（`reactionEmoji`: `👍`, `☕`, `✨`, `🌙`, `🫶`, `🍲` 等）をベースとし、返信文は AI 判断で適宜（基本は `mode: 'reaction'`, `replyText: ''`）**とする。ただし、文脈から「夕食を済ませた」「少しだるい（低負荷モード移行）」等の状態変化が読み取れる場合は、該当する生活ステップ完了や `isLowMode = true` を反映し、`badges` で静かに通知する。
+   - **日常のつぶやき・感想**: **スタンプ反応（`reactionEmoji`: `👍`, `☕`, `✨`, `🌙`, `🫶`, `🍲` 等）をベースとし、返信文は AI 判断で適宜（基本は `mode: 'reaction'`, `replyText: ''`）**とする。ただし、文脈から「夕食を済ませた」等の生活アンカー完了が読み取れる場合は、該当する生活ステップ完了を反映し、`badges` で静かに通知する。
 
 ### 6.4 プロンプトモジュール分離 ＆ 責務境界
 プロンプトは [.agent/rules/prompt-architecture.md](.agent/rules/prompt-architecture.md) に従い、直交する **コード正本 4モジュール（[workers/src/prompts.ts](workers/src/prompts.ts)）＋ ユーザー上書き（`memory.custom_system_prompt`）** に統一し、システム原則とユーザー固有データ（`memory`）を厳格に分離する（旧 `prompt_lite` / `prompt_phase_a..d` / `prompt_relief` および `memory` 上のシステムプロンプト複製は廃止）：
 - **`prompt_core`**: 伴走者としての憲章・安全配慮・応答/スタンプ原則・オンデマンド検索/予定参照リクエスト規則（Chat 全般）。
 - **`prompt_schedule`**: 予定提案・調整・引き算の計画原則（Chat 全般）。
 - **`prompt_db`**: 4プール・7プレフィックス・見込み時間差分更新・Docs/カレンダー連携のデータ契約（Chat 全般）。
-- **`prompt_deck`**: Home デッキ編成（`cards` / `lowCards`）・引き算トリアージ・システム管理済みアンカーとの重複回避原則（Home / Batch）。
+- **`prompt_deck`**: Home デッキ編成（`cards`）・引き算トリアージ・システム管理済みアンカーとの重複回避原則（Home / Batch）。
 - **`custom_system_prompt`**（任意）: ユーザー固有の振る舞い・対話スタイル上書き。生活習慣・好み・固有名詞はすべて `memory`（`profile`, `lifestyle_habits`, `ideal_self`, `dictionary`, `skill_options`）へ配置する。
 
 ---
@@ -331,15 +327,15 @@ GAS は深夜 **`03:00`** トリガー専用とし、朝 `05:00`・夕方 `17:00
 5. **毎月1日限定 Notion 月報**: 前月日報を集約し、過剰な美談化を抑えた月間ハイライトを `NOTION_MONTHLY_DB_ID` へ投稿、`monthly_report_ready = 'TRUE'` を設定。
 6. **Drive プロジェクト台帳同期 ＆ 30日ローリング整理**: 日報投稿成功を確認した上で、30日超の古い `logs`・完了/破棄 `tasks`・完了/期間満了 `routines` を安全パージ。
 7. **v2 朝の初期化（`03:00` 境界リセット＋初期デッキ生成）**:
-   - `V2_FAST_STATE` の日次フラグ（`completedToday`, `dismissedToday`, `triagedToday`, `isLowMode`）をリセット（**就寝中の `activeSession` は維持**）。
-   - 当日の予定・未完了タスク・`rolling_memory` 等を元に `dailyBriefing` と午前用 `aiDeck`（`cards` 6〜9件 ＋ `lowCards` 3〜5件）を生成して `PropertiesService`（および `memory.V2_FAST_STATE` ミラー）へ保存。
+   - `V2_FAST_STATE` の日次フラグ（`completedToday`, `dismissedToday`, `triagedToday`）をリセット（**就寝中の `activeSession` は維持**）。
+   - 当日の予定・未完了タスク・`rolling_memory` 等を元に `dailyBriefing` と午前用 `aiDeck`（`cards` 6〜9件）を生成して `PropertiesService`（および `memory.V2_FAST_STATE` ミラー）へ保存。
    - ※何らかの理由で朝時点で未生成の場合は、初回 `apiGetHomeBootstrap` 時にフォールバック生成する。
 
 ### 7.2 `05:00` 朝天気取得バッチ（軽量）
 - Open-Meteo から当日の最新天気・気圧を取得し、`memory.weather_info` / `pressure_alert`・`V2_FAST_STATE.weatherFetchedAt`・`dailyBriefing` の天気サマリー行を最新化する。
 
 ### 7.3 `17:00` 夕方デッキ更新バッチ（軽量）
-- 午後の仕事中（13:00〜19:00）や休日にアプリ操作がなかった日でも、夕方〜夜・退勤後に適した最新手札が 0ms で並ぶよう `aiDeck`（`cards` ＋ `lowCards`）を再生成してキャッシュする。
+- 午後の仕事中（13:00〜19:00）や休日にアプリ操作がなかった日でも、夕方〜夜・退勤後に適した最新手札が 0ms で並ぶよう `aiDeck`（`cards`）を再生成してキャッシュする。
 
 ---
 
@@ -350,12 +346,12 @@ GAS は深夜 **`03:00`** トリガー専用とし、朝 `05:00`・夕方 `17:00
 | # | エンドポイント | 引数（`args`） | 主な処理 | 返却データ（`data`） |
 | :--- | :--- | :--- | :--- | :--- |
 | **1** | `apiGetHomeBootstrap` | `(authKey)` | `PropertiesService` 読込（消失時はシートから復旧、当日未生成時のみフォールバック生成）、**前回取得から3時間以上経過していれば天気再取得**、当日カレンダー境界・勤務モード判定、$\Delta t$ 算出、`listCache` 返却 | `{ authorized, state, boundary, workMode, weatherLine, pressureAlert, deltaText, lists, chatMessages }` |
-| **2** | `apiStartAction` | `(authKey, cardPayload)` | `activeSession` を `V2_FAST_STATE` に保存しブリーフィングを閉じる。`isSleepCard: true` 時は `logs` に就寝開始追記して終了。業務ブロック・就寝以外は**開始行動と終了見込み時刻を踏まえ AI で次の `aiDeck`（`cards` ＋ `lowCards`）を再編成**して保存 | `{ authorized, activeSession, aiDeck, boundary }` |
+| **2** | `apiStartAction` | `(authKey, cardPayload)` | `activeSession` を `V2_FAST_STATE` に保存しブリーフィングを閉じる。`isSleepCard: true` 時は `logs` に就寝開始追記して終了。業務ブロック・就寝以外は**開始行動と終了見込み時刻を踏まえ AI で次の `aiDeck`（`cards`）を再編成**して保存 | `{ authorized, activeSession, aiDeck, boundary }` |
 | **3** | `apiCompleteAction` | `(authKey, completePayload)` | `{ card, note, feeling, photoBase64?, mimeType?, clientOpId? }` を受け取り、`clientOpId` によるべき等性チェック（二重記録防止）の上、画像があれば Drive 保存。`isSleepCard` 時は睡眠時間算出・起床ログ追記、`isTriage` 時は `triageTaskIds` を翌日へ一括リスケ。対象リスト（`tasks`/`input_stock`/`cycle_stamps`）更新、`activeSession` クリア、`completedToday`・`lastAction` 更新、感想/写真がある場合は Chat 履歴用メッセージ返却 | `{ authorized, state, lists, addedChatMessage, boundary, deltaText }` |
 | **4** | `apiDismissCardToday` | `(authKey, cardId)` | `dismissedToday[cardId] = true` を `V2_FAST_STATE` へ保存（`03:00` 境界リセット対象） | `{ authorized, dismissedToday }` |
 | **5** | `apiSendChat` | `(authKey, messagePayload)` | `{ text, plainText, referencedPills, images?, imageBase64?, imageMimeType? }` を処理。複数画像（最大5枚・単一互換）があれば自動リトライ付き並列 Drive 保存＋Gemini マルチモーダル解析（一部保存失敗時は `⚠️` バッジ通知）。DB操作（見込み時間編集含む）・状態更新・必要時 `aiDeck` 再編成・`logs` 追記 | `{ authorized, mode: 'reaction'|'reply', reactionEmoji, replyText, badges, docLinks, imageUrls, imageUrl, lists, state }` |
 | **6** | `apiMutateListItem` | `(authKey, mutation)` | Lists タブからの即時変更（現状 `Shopping` の購入済/未買トグル `{ kind: 'shopping', rowIndex, done }`）を実行し `listCache` 更新 | `{ authorized, lists }` |
-| **7** | `apiRefreshDeck` | `(authKey, excludeIds, options?)` | `options.mode === 'append'` 時は既存 `aiDeck` を保持したまま新規候補を末尾へ追記（`isLowMode` 対応）。通常時は新規候補を生成して再編成 | `{ authorized, aiDeck, deck }` |
+| **7** | `apiRefreshDeck` | `(authKey, excludeIds, options?)` | `options.mode === 'append'` 時は既存 `aiDeck` を保持したまま新規候補を末尾へ追記。通常時は新規候補を生成して再編成 | `{ authorized, aiDeck, deck }` |
 | **8** | `apiDeleteChatLog` | `(authKey, { logId, timestampStr, userText? })` | Workers + D1 専用。`sender !== 'system'` の対象会話ログ1往復を D1 `logs` から削除し、`fast_state.revision` を更新した上でスプレッドシート `logs` の該当行も非同期削除（DB変更の巻き戻しは行わない） | `{ authorized, deleted, deletedId, state }` |
 
 ---
@@ -386,3 +382,4 @@ GAS は深夜 **`03:00`** トリガー専用とし、朝 `05:00`・夕方 `17:00
 - **2026-12-20 14:28**: `2026-12-09 10:29:08`（`logs.id=2435`）の未来日・曜日誤認（`2026-12-19(土)` を金曜と回答）への構造的対策（案D）を実装。①[workers/src/utils.ts](workers/src/utils.ts) へ `formatYmdWithDow` / `buildCompactCalendarGuide`（月曜始まり週1行・約8週間） / `extractUnscheduledDateSummary`（最大62日クランプ）を追加。②[workers/src/deck-engine.ts](workers/src/deck-engine.ts) の `formatUncompletedTasksForContext` でタスク期限へ `(曜)` を付与し、Chat・Home デッキ双方へ横展開。③[workers/src/chat.ts](workers/src/chat.ts) の `【現在日時】` 直後に8週間カレンダー早見表を常時注入し、2段目 `need_calendar_range` ではAPI取得成否（`extendedCalendarMeta.failed`）を区別した上で未登録日サマリー（`※予定行が確認されなかった日: ...`）を付記。
 - **2026-12-20 14:57**: `MAINTENANCE_PLAN.md` 項目3・4・6 の実装および項目5（深夜 `03:00` バッチの Workers Cron 完全統合・第1段階）を実施。①重複ヘルパー（`sortTasksByUrgency`, `getDefaultHabitEstimatedMins`）を [workers/src/utils.ts](workers/src/utils.ts) へ集約し、習慣ラベル内の明示分数表記を優先解釈。②未使用設定 `memory.backend_model` を廃止（`db.ts` 既定キー削除、`sheets-import.ts` 除外、`.agent/skills/memory-validator/SKILL.md` 更新）。③[workers/src/sheets-mirror.ts](workers/src/sheets-mirror.ts) の `deleteLogFromSheet` を `sheetId` / `lastRow` の KV キャッシュ＋末尾ウィンドウ逆順検索（全行フォールバック＆1回リトライ付き）へ最適化。④深夜 `03:00` JST（`"0 18 * * *"`）バッチを Workers（`notion.ts` / `report-generator.ts` / `midnight-batch.ts` / `drive-project.ts#syncProjectFoldersIndex`）へ移植し、手動検証用 `POST /internal/run-midnight-batch`（`X-Internal-Secret` 認証・`dryRun` / `targetDate` 対応）と Notion 重複投稿防止ガード・未設定時30日整理保護を実装。
 - **2026-12-20 16:22**: Home デッキの Habits/Tasks 優先順位是正およびチャット複数画像送信・Drive自動リトライを実装（`dc-pwa-v56`）。①`prompt_deck`（[workers/src/prompts.ts](workers/src/prompts.ts), [src/DeckEngine.js](src/DeckEngine.js)）およびコンテキスト見出し（[workers/src/deck-engine.ts](workers/src/deck-engine.ts), [src/DeckEngine.js](src/DeckEngine.js)）の `Habits優先・Stock従属` / `・優先候補` による誤解釈を修正し、タスクと他領域は対等に状況評価・Habits上位は非タスク内の Stock 比較に限定。②[workers/src/media.ts](workers/src/media.ts) の `uploadBase64ImageToDrive` へファイル名UUIDランダム化と一時エラー（通信断 / `429` / `5xx`）自動リトライ（本体最大2回、権限付与最大1回）を追加。③チャット入力〜送信〜Workers〜Gemini を最大5枚の複数画像対応（[web/index.html](web/index.html), [web/js/state-api.js](web/js/state-api.js), [web/js/chat-lists-view.js](web/js/chat-lists-view.js), [web/styles.css](web/styles.css), [workers/src/chat.ts](workers/src/chat.ts), [workers/src/api-core.ts](workers/src/api-core.ts)）へ拡張し、個別削除・グリッド表示・再試行/復元・単一 `imageBase64` 後方互換・一部保存失敗時の `⚠️` バッジ通知を実装。
+- **2026-12-21 23:00**: 低調モード（`isLowMode` / `lowCards` / 「少しだるい」ボタン / `mark_low_mode`）を全層で廃止（`dc-pwa-v57`）。①Workers（`prompts.ts`, `types.ts`, `db.ts`, `deck-engine.ts`, `api-core.ts`, `chat.ts`, `midnight-batch.ts`）から予備カード生成・モード状態・自動切替トリガーを削除し、既存 `fast_state` JSON に残存する旧キーは正規化時に自然除去（旧クライアントからの `options.isLowMode` 送信も無視して互換維持）。②PWA（`web/js/home-view.js`, `web/js/state-api.js`, `web/js/chat-lists-view.js`）から切替ボタン・`toggleLowMode()`・`preferServerLowMode` を削除し `docs/` を再生成。③GAS（`src/DeckEngine.js`, `src/FastState.js`, `src/Batch.js`）および `README.md` / `SPEC.md` / `.agent/rules/prompt-architecture.md` / `.agent/skills/mobile-ui-mock/SKILL.md` を同期（引き算カード `isTriage`、健康セーフティ・相談時ペース配慮、日報トーン `🌧️ 低調・省エネ` は維持）。

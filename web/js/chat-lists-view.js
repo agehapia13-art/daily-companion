@@ -440,7 +440,7 @@ function finalizeChatResponse(msgObj, res, fallbackAiText) {
     msgObj.localPhotoUrls = [];
     msgObj.localPhotoUrl = '';
   }
-  applyServerStatePayload(res, { preferServerLowMode: true });
+  applyServerStatePayload(res);
   saveLocalSnapshot();
   renderAll();
   scrollToChatBottom();

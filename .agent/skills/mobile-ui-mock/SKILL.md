@@ -18,9 +18,9 @@ description: 実際のアプリ（docs/index.html）をベースに、認証バ�
      - `function callServerApi(funcName) {` の先頭に `if (window.__mockCallServerApi) return window.__mockCallServerApi.apply(this, arguments);`
 4. **正確な `state` / APIレスポンス構造の参照**:
    - アクティブタイマーは `state.fastState.activeSession`（`state.session` ではない）。
-   - デッキカード一覧は `state.composedDeck.cards` / `state.composedDeck.lowCards`（`state.deck` ではない）。
+   - デッキカード一覧は `state.composedDeck.cards`（`state.deck` ではない）。
    - 完了・非表示は `state.fastState.completedToday` / `state.fastState.dismissedToday`。
-   - `window.__mockCallServerApi` のダミーレスポンスも `{ ok: true, authorized: true, composedDeck: { cards: [...], lowCards: [...] }, fastState: { completedToday: {}, dismissedToday: {}, activeSession: null, isLowMode: false }, ... }` の形式で返すこと。
+   - `window.__mockCallServerApi` のダミーレスポンスも `{ ok: true, authorized: true, composedDeck: { cards: [...] }, fastState: { completedToday: {}, dismissedToday: {}, activeSession: null }, ... }` の形式で返すこと。
 5. **完全ドライラン＆認証バイパス**:
    - `localStorage.setItem("companion_auth_key", "mock-dry-run")` をセットし、`window.openSettingsModal = function() {};` で認証モーダルを抑止する。
    - `window.saveLocalSnapshot = function() {};` でローカル永続化を無効化する（または起動時に `completedToday` / `dismissedToday` をリセットする）。

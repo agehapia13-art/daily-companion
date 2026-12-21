@@ -23,10 +23,10 @@
 
 4. 直交モジュール構成（v2 Modular Design）
 v1 のチャット2段分類（`prompt_lite` / `prompt_phase_a..d` / `prompt_relief`）を廃止し、職能が直交する **コード正本 4モジュール（`workers/src/prompts.ts`）＋ ユーザー上書き（`memory.custom_system_prompt`）** に統一する：
-- **`prompt_core`**: 伴走者としての憲章・トーン・安全弁（低負荷/睡眠配慮）・応答モード（スタンプ / 短文返信 / 相談回答）・オンデマンド情報取得要求（`need_web_search_query`, `need_calendar_range`）の原則。
+- **`prompt_core`**: 伴走者としての憲章・トーン・安全弁（健康/睡眠配慮）・応答モード（スタンプ / 短文返信 / 相談回答）・オンデマンド情報取得要求（`need_web_search_query`, `need_calendar_range`）の原則。
 - **`prompt_schedule`**: 今後の過ごし方や予定調整を求められた際の計画・引き算原則。
 - **`prompt_db`**: 4プール（タスク/買物/インプット/ルーチン）・7プレフィックス・見込み時間差分更新・Google Docs プロジェクト連携・カレンダー操作のデータ契約。
-- **`prompt_deck`**: Home 画面の `aiDeck`（`cards` / `lowCards`）および朝のブリーフィング生成における行動選定・引き算・重複回避原則。
+- **`prompt_deck`**: Home 画面の `aiDeck`（`cards`）および朝のブリーフィング生成における行動選定・引き算・重複回避原則。
 - **`custom_system_prompt`**（任意）: ユーザー固有の振る舞い・対話スタイル上書き。
 
 ## 5. チャット 1段構成とオンデマンド 2段目（Single-Pass Default）

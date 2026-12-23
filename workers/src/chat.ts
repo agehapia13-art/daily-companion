@@ -321,7 +321,7 @@ function sanitizeChatActionResult(parsed: any): any {
       .filter((a: any) => a && a.action)
       .map((a: any) => {
         const copy = { ...a };
-        stripEmptyProps(copy, ['type', 'title', 'target_title', 'memo']);
+        stripEmptyProps(copy, ['id', 'type', 'title', 'target_title', 'new_title', 'memo']);
         if (
           copy.estimated_mins === null ||
           copy.estimated_mins === undefined ||
@@ -555,6 +555,19 @@ class ReplyTextStreamExtractor {
   }
 }
 
+function summarizeActionsForMeta(actions: any[], keys: string[]): Array<Record<string, any>> {
+  return actions.slice(0, 10).map((act) => {
+    const out: Record<string, any> = {};
+    if (!act || typeof act !== 'object') return out;
+    for (const k of keys) {
+      const val = act[k];
+      if (val === undefined || val === null || val === '') continue;
+      out[k] = typeof val === 'string' && val.length > 40 ? val.slice(0, 40) : val;
+    }
+    return out;
+  });
+}
+
 function extractTokenStats(usage: Record<string, any> | null | undefined): TokenStats {
   const u = usage || {};
   return {
@@ -673,9 +686,9 @@ function buildChatPayload(params: {
   if (precomputed.stock.length > 0) {
     const inputItems = precomputed.stock.map(
       (inp) =>
-        `[${inp.type}]${inp.title}${inp.estimatedMins ? `(${inp.estimatedMins}分)` : ''}${inp.memo ? `[${inp.memo}]` : ''}`
+        `${inp.id}: [${inp.type}] ${inp.title}${inp.estimatedMins ? ` (${inp.estimatedMins}分)` : ''}${inp.memo ? ` | memo: ${inp.memo}` : ''}`
     );
-    dynamicLines.push(`【インプットストック(未消化)】: ${inputItems.join(', ')}`);
+    dynamicLines.push(`【インプットストック(未消化)】:\n${inputItems.join('\n')}`);
   }
   if (precomputed.routines.length > 0) {
     dynamicLines.push(
@@ -1318,102 +1331,229 @@ export async function handleChatStream(
       const chatCompletedIds: string[] = [];
       const mirrorEvents: MirrorEvent[] = [];
       let dbMutated = false;
+      const actionsDebug: Record<string, any> = { totalRaw: 0 };
 
-      try {
-        let createdProjectUrlMap: Record<string, string> = {};
-        if (Array.isArray(aiResult.project_actions) && aiResult.project_actions.length > 0) {
-          try {
-            const projRes = await applyProjectActions(env, aiResult.project_actions, memory);
-            executedNotices.push(...projRes.notices);
-            createdProjectUrlMap = projRes.createdUrlMap;
-            if (projRes.dbMutated) dbMutated = true;
-            for (const mp of projRes.updatedMemoryPairs) {
-              memory[mp.key] = mp.value;
-              mirrorEvents.push({ type: 'set_memory', key: mp.key, value: mp.value });
-            }
-          } catch (projErr) {
-            const msg = projErr instanceof Error ? projErr.message : String(projErr);
-            console.error('プロジェクト連携エラー:', msg);
-            executedNotices.push(`⚠️ プロジェクト連携に失敗しました: ${msg.slice(0, 120)}`);
+      let createdProjectUrlMap: Record<string, string> = {};
+      if (Array.isArray(aiResult.project_actions) && aiResult.project_actions.length > 0) {
+        actionsDebug.totalRaw += aiResult.project_actions.length;
+        try {
+          const projRes = await applyProjectActions(env, aiResult.project_actions, memory);
+          executedNotices.push(...projRes.notices);
+          createdProjectUrlMap = projRes.createdUrlMap;
+          if (projRes.dbMutated) dbMutated = true;
+          for (const mp of projRes.updatedMemoryPairs) {
+            memory[mp.key] = mp.value;
+            mirrorEvents.push({ type: 'set_memory', key: mp.key, value: mp.value });
           }
+          actionsDebug.project = {
+            raw: summarizeActionsForMeta(aiResult.project_actions, [
+              'action',
+              'project_name',
+              'task_id',
+              'doc_title'
+            ]),
+            applied: projRes.dbMutated ? projRes.notices.length : 0,
+            skipped: 0
+          };
+        } catch (projErr) {
+          const msg = projErr instanceof Error ? projErr.message : String(projErr);
+          console.error('プロジェクト連携エラー:', msg);
+          executedNotices.push(`⚠️ プロジェクト連携に失敗しました: ${msg.slice(0, 120)}`);
+          actionsDebug.project = {
+            raw: summarizeActionsForMeta(aiResult.project_actions, [
+              'action',
+              'project_name',
+              'task_id',
+              'doc_title'
+            ]),
+            applied: 0,
+            skipped: aiResult.project_actions.length,
+            error: msg.slice(0, 120)
+          };
         }
+      }
 
-        if (Array.isArray(aiResult.task_actions) && aiResult.task_actions.length > 0) {
+      if (Array.isArray(aiResult.task_actions) && aiResult.task_actions.length > 0) {
+        actionsDebug.totalRaw += aiResult.task_actions.length;
+        try {
           const taskRes = await applyTaskActions(
             env,
             aiResult.task_actions,
             createdProjectUrlMap,
             memory.project_folders
           );
-          executedNotices.push(...taskRes.notices);
-          if (taskRes.notices.length > 0) {
+          executedNotices.push(...taskRes.notices, ...taskRes.warnings);
+          if (taskRes.appliedCount > 0) {
             dbMutated = true;
-            if (
-              aiResult.task_actions.some(
-                (a: any) => a.action === 'complete' || a.action === 'delete'
-              )
-            ) {
-              deckNeedsRefresh = 'check_low_cards';
-              if (taskRes.completedIds.length > 0) {
-                chatCompletedIds.push(...taskRes.completedIds);
-              } else {
-                for (const a of aiResult.task_actions) {
-                  const tid = a.task_id || a.id;
-                  if ((a.action === 'complete' || a.action === 'delete') && tid) {
-                    chatCompletedIds.push(String(tid));
-                  }
-                }
-              }
-            }
           }
+          if (taskRes.completedIds.length > 0) {
+            deckNeedsRefresh = 'check_low_cards';
+            chatCompletedIds.push(...taskRes.completedIds);
+          }
+          actionsDebug.task = {
+            raw: summarizeActionsForMeta(aiResult.task_actions, [
+              'action',
+              'task_id',
+              'target_title',
+              'title',
+              'new_title',
+              'due_date',
+              'estimated_mins'
+            ]),
+            applied: taskRes.appliedCount,
+            skipped: taskRes.skippedCount
+          };
+        } catch (taskErr) {
+          const msg = taskErr instanceof Error ? taskErr.message : String(taskErr);
+          console.error('タスク反映エラー:', msg);
+          executedNotices.push(`⚠️ タスクの反映に失敗しました: ${msg.slice(0, 120)}`);
+          actionsDebug.task = {
+            raw: summarizeActionsForMeta(aiResult.task_actions, [
+              'action',
+              'task_id',
+              'target_title',
+              'title',
+              'new_title'
+            ]),
+            applied: 0,
+            skipped: aiResult.task_actions.length,
+            error: msg.slice(0, 120)
+          };
         }
+      }
 
-        if (Array.isArray(aiResult.calendar_actions) && aiResult.calendar_actions.length > 0) {
+      if (Array.isArray(aiResult.calendar_actions) && aiResult.calendar_actions.length > 0) {
+        actionsDebug.totalRaw += aiResult.calendar_actions.length;
+        try {
           const calRes = await applyCalendarActions(env, aiResult.calendar_actions);
           executedNotices.push(...calRes);
           if (calRes.length > 0) deckNeedsRefresh = true;
+          actionsDebug.calendar = {
+            raw: summarizeActionsForMeta(aiResult.calendar_actions, [
+              'action',
+              'title',
+              'date',
+              'start_time',
+              'end_time'
+            ]),
+            applied: calRes.length,
+            skipped: Math.max(0, aiResult.calendar_actions.length - calRes.length)
+          };
+        } catch (calErr) {
+          const msg = calErr instanceof Error ? calErr.message : String(calErr);
+          console.error('カレンダー反映エラー:', msg);
+          executedNotices.push(`⚠️ カレンダーの反映に失敗しました: ${msg.slice(0, 120)}`);
+          actionsDebug.calendar = {
+            raw: summarizeActionsForMeta(aiResult.calendar_actions, [
+              'action',
+              'title',
+              'date',
+              'start_time',
+              'end_time'
+            ]),
+            applied: 0,
+            skipped: aiResult.calendar_actions.length,
+            error: msg.slice(0, 120)
+          };
         }
+      }
 
-        if (Array.isArray(aiResult.shopping_actions) && aiResult.shopping_actions.length > 0) {
+      if (Array.isArray(aiResult.shopping_actions) && aiResult.shopping_actions.length > 0) {
+        actionsDebug.totalRaw += aiResult.shopping_actions.length;
+        try {
           const shopRes = await applyShoppingActions(env, aiResult.shopping_actions);
-          executedNotices.push(...shopRes);
-          if (shopRes.length > 0) dbMutated = true;
+          executedNotices.push(...shopRes.notices, ...shopRes.warnings);
+          if (shopRes.appliedCount > 0) dbMutated = true;
+          actionsDebug.shopping = {
+            raw: summarizeActionsForMeta(aiResult.shopping_actions, ['action', 'item', 'category']),
+            applied: shopRes.appliedCount,
+            skipped: shopRes.skippedCount
+          };
+        } catch (shopErr) {
+          const msg = shopErr instanceof Error ? shopErr.message : String(shopErr);
+          console.error('買物リスト反映エラー:', msg);
+          executedNotices.push(`⚠️ 買物リストの反映に失敗しました: ${msg.slice(0, 120)}`);
+          actionsDebug.shopping = {
+            raw: summarizeActionsForMeta(aiResult.shopping_actions, ['action', 'item', 'category']),
+            applied: 0,
+            skipped: aiResult.shopping_actions.length,
+            error: msg.slice(0, 120)
+          };
         }
+      }
 
-        if (
-          Array.isArray(aiResult.input_stock_actions) &&
-          aiResult.input_stock_actions.length > 0
-        ) {
+      if (Array.isArray(aiResult.input_stock_actions) && aiResult.input_stock_actions.length > 0) {
+        actionsDebug.totalRaw += aiResult.input_stock_actions.length;
+        try {
           const inputRes = await applyInputStockActions(env, aiResult.input_stock_actions);
-          executedNotices.push(...inputRes.notices);
-          if (inputRes.notices.length > 0) {
+          executedNotices.push(...inputRes.notices, ...inputRes.warnings);
+          if (inputRes.appliedCount > 0) {
             dbMutated = true;
-            if (
-              aiResult.input_stock_actions.some(
-                (a: any) => a.action === 'complete' || a.action === 'delete'
-              )
-            ) {
-              deckNeedsRefresh = 'check_low_cards';
-              if (inputRes.completedIds.length > 0) {
-                chatCompletedIds.push(...inputRes.completedIds);
-              }
-              for (const a of aiResult.input_stock_actions) {
-                if (a.action === 'complete' || a.action === 'delete') {
-                  if (a.id) chatCompletedIds.push(String(a.id));
-                  if (a.title) chatCompletedIds.push(String(a.title));
-                }
-              }
-            }
           }
+          if (inputRes.completedIds.length > 0) {
+            deckNeedsRefresh = 'check_low_cards';
+            chatCompletedIds.push(...inputRes.completedIds);
+          }
+          actionsDebug.input_stock = {
+            raw: summarizeActionsForMeta(aiResult.input_stock_actions, [
+              'action',
+              'id',
+              'target_title',
+              'new_title',
+              'title',
+              'type',
+              'estimated_mins'
+            ]),
+            applied: inputRes.appliedCount,
+            skipped: inputRes.skippedCount
+          };
+        } catch (inputErr) {
+          const msg = inputErr instanceof Error ? inputErr.message : String(inputErr);
+          console.error('インプットストック反映エラー:', msg);
+          executedNotices.push(`⚠️ インプットストックの反映に失敗しました: ${msg.slice(0, 120)}`);
+          actionsDebug.input_stock = {
+            raw: summarizeActionsForMeta(aiResult.input_stock_actions, [
+              'action',
+              'id',
+              'target_title',
+              'new_title',
+              'title',
+              'type'
+            ]),
+            applied: 0,
+            skipped: aiResult.input_stock_actions.length,
+            error: msg.slice(0, 120)
+          };
         }
+      }
 
-        if (Array.isArray(aiResult.routine_actions) && aiResult.routine_actions.length > 0) {
+      if (Array.isArray(aiResult.routine_actions) && aiResult.routine_actions.length > 0) {
+        actionsDebug.totalRaw += aiResult.routine_actions.length;
+        try {
           const routineRes = await applyRoutineActions(env, aiResult.routine_actions);
-          executedNotices.push(...routineRes);
-          if (routineRes.length > 0) dbMutated = true;
+          executedNotices.push(...routineRes.notices, ...routineRes.warnings);
+          if (routineRes.appliedCount > 0) dbMutated = true;
+          actionsDebug.routine = {
+            raw: summarizeActionsForMeta(aiResult.routine_actions, ['action', 'title', 'type', 'value']),
+            applied: routineRes.appliedCount,
+            skipped: routineRes.skippedCount
+          };
+        } catch (routineErr) {
+          const msg = routineErr instanceof Error ? routineErr.message : String(routineErr);
+          console.error('ルーティン反映エラー:', msg);
+          executedNotices.push(`⚠️ ルーティンの反映に失敗しました: ${msg.slice(0, 120)}`);
+          actionsDebug.routine = {
+            raw: summarizeActionsForMeta(aiResult.routine_actions, ['action', 'title', 'type', 'value']),
+            applied: 0,
+            skipped: aiResult.routine_actions.length,
+            error: msg.slice(0, 120)
+          };
         }
+      }
 
-        if (aiResult.memory_updates?.cycle_stamps_updates) {
+      if (aiResult.memory_updates?.cycle_stamps_updates) {
+        actionsDebug.totalRaw += 1;
+        try {
           const rawStampUpdates = String(aiResult.memory_updates.cycle_stamps_updates);
           const updatedStamps = await updateCycleStampsSafely(env, [rawStampUpdates]);
           if (updatedStamps.length > 0) {
@@ -1442,15 +1582,30 @@ export async function handleChatStream(
               });
             }
           }
+          actionsDebug.cycle_stamps = {
+            raw: [rawStampUpdates.slice(0, 40)],
+            applied: updatedStamps.length,
+            skipped: updatedStamps.length > 0 ? 0 : 1
+          };
+        } catch (stampErr) {
+          const msg = stampErr instanceof Error ? stampErr.message : String(stampErr);
+          console.error('周期スタンプ更新エラー:', msg);
+          executedNotices.push(`⚠️ 周期スタンプの反映に失敗しました: ${msg.slice(0, 120)}`);
+          actionsDebug.cycle_stamps = {
+            applied: 0,
+            skipped: 1,
+            error: msg.slice(0, 120)
+          };
         }
-      } catch (actErr) {
-        console.error('Chatアクション適用エラー:', actErr);
       }
 
       try {
         await applyMemoryUpdatesSafely(env, memory, aiResult.memory_updates, mirrorEvents);
       } catch (memErr) {
-        console.error('メモリー更新エラー:', memErr);
+        const msg = memErr instanceof Error ? memErr.message : String(memErr);
+        console.error('メモリー更新エラー:', msg);
+        executedNotices.push(`⚠️ メモリー更新に失敗しました: ${msg.slice(0, 120)}`);
+        actionsDebug.memoryError = msg.slice(0, 120);
       }
 
       const uploadedResults = await imageUploadPromise;
@@ -1546,7 +1701,8 @@ export async function handleChatStream(
         newTotalTokens: totalTokens,
         liteLatencyMs: isTwoPass ? pass1LatencyMs + webSearchLatencyMs : 0,
         flashLatencyMs: isTwoPass ? pass2LatencyMs : pass1LatencyMs,
-        phaseAndTags: `[workers-sse ${isTwoPass ? '2-pass' : '1-pass'}${passTags.join('')} / mode:${mode} / model:${chatModel}] | deckRefresh:${Boolean(shouldRefreshDeck)}`
+        phaseAndTags: `[workers-sse ${isTwoPass ? '2-pass' : '1-pass'}${passTags.join('')} / mode:${mode} / model:${chatModel}] | deckRefresh:${Boolean(shouldRefreshDeck)}`,
+        actionsDebug
       };
 
       const logEntry: LogEntry = {

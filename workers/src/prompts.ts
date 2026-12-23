@@ -207,11 +207,22 @@ export const CHAT_RESPONSE_SCHEMA: any = {
       items: {
         type: 'OBJECT',
         properties: {
-          action: { type: 'STRING', enum: ['add', 'complete', 'delete'] },
-          item: { type: 'STRING' },
-          category: { type: 'STRING' }
+          action: {
+            type: 'STRING',
+            enum: ['add', 'complete', 'delete'],
+            description: '操作種別（add=追加 / complete=購入済 / delete=破棄）'
+          },
+          item: {
+            type: 'STRING',
+            description: '品名（complete/delete時は【買物リスト(未買)】の品名を指定）'
+          },
+          category: {
+            type: 'STRING',
+            description: 'add時のカテゴリ（食品/日用品/その他 等。省略可）'
+          }
         },
-        required: ['action', 'item']
+        required: ['action', 'item'],
+        propertyOrdering: ['action', 'item', 'category']
       }
     },
     input_stock_actions: {
@@ -219,15 +230,54 @@ export const CHAT_RESPONSE_SCHEMA: any = {
       items: {
         type: 'OBJECT',
         properties: {
-          action: { type: 'STRING', enum: ['add', 'update', 'complete', 'delete'] },
-          type: { type: 'STRING' },
-          title: { type: 'STRING' },
-          target_title: { type: 'STRING' },
-          estimated_mins: { type: 'INTEGER' },
-          memo: { type: 'STRING' }
+          action: {
+            type: 'STRING',
+            enum: ['add', 'update', 'complete', 'delete'],
+            description:
+              '操作種別。update時は対象(idまたはtarget_title)と変更項目(new_title/memo/estimated_mins/type)を必ず出力'
+          },
+          id: {
+            type: 'STRING',
+            description: '既存ストックID（INPUT_...）。update/complete/delete時は可能な限り指定'
+          },
+          target_title: {
+            type: 'STRING',
+            description:
+              'id不明時に対象ストックを検索するための既存タイトル（[種別]プレフィックスは含めない）'
+          },
+          new_title: {
+            type: 'STRING',
+            description: 'update時にタイトルを書き換える場合のみ指定'
+          },
+          title: {
+            type: 'STRING',
+            description:
+              '新規add時の作品・項目タイトル（complete/delete時にid不明な場合の検索キーとしても可）'
+          },
+          type: {
+            type: 'STRING',
+            description: '種別（本/漫画/映画/アニメ/音楽/その他。add時またはupdate時の種別変更時）'
+          },
+          estimated_mins: {
+            type: 'INTEGER',
+            description: '見込み所要時間（分・正の整数。指定・変更時のみ）'
+          },
+          memo: {
+            type: 'STRING',
+            description: '補足メモ（add時またはupdate時のメモ更新時）'
+          }
         },
         required: ['action'],
-        propertyOrdering: ['action', 'title', 'target_title', 'type', 'estimated_mins', 'memo']
+        propertyOrdering: [
+          'action',
+          'id',
+          'target_title',
+          'new_title',
+          'title',
+          'type',
+          'estimated_mins',
+          'memo'
+        ]
       }
     },
     routine_actions: {
@@ -342,7 +392,7 @@ export function getDefaultPromptSchedule(): string {
  */
 export function getDefaultPromptDb(): string {
   return `【データベース・カレンダー・Docs操作仕様】
-チャット中の依頼・完了報告・期限変更・自発的な行動意志や欲求の表明（「〜したい」「〜食べたい」「〜見たい」等）は単なる雑談で流さず、該当プールへ漏れなくJSONアクションで反映する（※単なる迷いや既存タスクへの言及のみ、およびAI・システム自身への操作・生成・回答の依頼はユーザー自身の行動ではないため登録対象外）。変更・操作がないアクション配列は省略する。
+チャット中の依頼・完了報告・期限変更・自発的な行動意志や欲求の表明（「〜したい」「〜食べたい」「〜見たい」等）は単なる雑談で流さず、該当プールへ漏れなくJSONアクションで反映する（※単なる迷いや既存タスクへの言及のみ、およびAI・システム自身への操作・生成・回答の依頼はユーザー自身の行動ではないため登録対象外）。\`reply_text\` でDB・カレンダー・メモリーの追加・更新・完了を伝える場合は、必ず対応するJSONアクションを出力する（アクション未出力のまま完了報告だけを書かない）。変更・操作がないアクション配列は省略する。
 
 1. 4大プール＋Habitsの使い分け（直交原則）:
    - \`task_actions\`: 本人が行う単発行動・調査・制作・家事・外出・手続き（定期ルーティンから生成された当日タスク \`R_...\` も含む）。
@@ -364,11 +414,15 @@ export function getDefaultPromptDb(): string {
    - 完了（\`complete\`）・破棄（\`delete\`）は \`task_id\` を指定する。
    - 既存プロジェクト紐付け（\`project_name\`）: 【既存プロジェクトフォルダ一覧】内に同領域かつ主題が直接一致するフォルダがある場合のみ指定し、無関係な連想紐付けはしない。
 
-3. Google Drive プロジェクト ＆ Google Docs 連携（\`project_actions\`）:
+3. \`input_stock_actions\` 規則:
+   - 既存ストックの \`update\` / \`complete\` / \`delete\` は【インプットストック(未消化)】の \`id\`（\`INPUT_...\`）を可能な限り指定し、不明時は \`[種別]\` を除いた既存タイトルを \`target_title\` に指定する。
+   - 既存項目のタイトル・種別・メモ・見込み時間の書き換えは \`update\`（タイトル変更は \`new_title\`）を使い、前項目の消化記録を残しつつ次項目を登録したい場合は \`complete\` と \`add\` を両方出力する。
+
+4. Google Drive プロジェクト ＆ Google Docs 連携（\`project_actions\`）:
    - 7大カテゴリ配下の \`YYMM_プロジェクト名\` フォルダと Google Docs を操作する（\`create_project\` / \`add_doc\` / \`append_doc\`）。\`append_doc\` 時は対象（\`project_name\` / \`task_id\`）に加えて**追記内容 \`content\` を必ず出力**する。
    - 【連携資料とタスクメモの責務分離】: 対象タスクに \`[📄資料連携済]\` が付いている、または対応プロジェクトが存在する場合、検討候補・URL・調査メモ・案の蓄積には \`tasks\` の \`memo\` を書き換えず必ず \`append_doc\` で Doc へ追記する。
 
-4. カレンダー操作（\`calendar_actions\`） ＆ \`memory_updates\`:
+5. カレンダー操作（\`calendar_actions\`） ＆ \`memory_updates\`:
    - 予定変更時は旧予定の \`delete\` と新予定の \`add\` をセットで出力し、関連未完了タスクがあれば \`task_actions\` の \`update\` で \`due_date\` を揃える。同日予定の \`end_time\` は \`"HH:mm"\` 形式、デフォルト不要キー（\`is_all_day: false\` 等）は省略する。
    - \`memory_updates\`:
      * \`cycle_stamps_updates\`: 【活動・メンテナンス最終記録 (cycle_stamps)】の登録項目について実実施（移動や条件達成含む）が確認された時や、ユーザーからHabits項目の日付更新を指示された時は \`"項目名: YYYY-MM-DD"\` で必ず出力する（項目名にカギ括弧等は付けず登録名をそのまま指定。単なる未実行の予定・願望は除く）。

@@ -704,16 +704,117 @@ function resolveTaskDocUrl(
   return null;
 }
 
+export interface ActionApplyResult {
+  notices: string[];
+  warnings: string[];
+  completedIds: string[];
+  appliedCount: number;
+  skippedCount: number;
+}
+
+function normalizeStockTitle(raw: unknown): string {
+  return String(raw ?? '')
+    .trim()
+    .replace(/^\[[^\]]+\]\s*/, '')
+    .replace(/^[「『"']+|[」』"']+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function parseStockRowId(raw: unknown): number | null {
+  if (typeof raw === 'number' && Number.isInteger(raw) && raw > 0) {
+    return raw;
+  }
+  const s = String(raw ?? '').trim();
+  if (!s) return null;
+  const prefixed = s.match(/^INPUT_(\d+)$/i);
+  if (prefixed) {
+    const n = parseInt(prefixed[1], 10);
+    return Number.isInteger(n) && n > 0 ? n : null;
+  }
+  if (/^\d+$/.test(s)) {
+    const n = parseInt(s, 10);
+    return Number.isInteger(n) && n > 0 ? n : null;
+  }
+  return null;
+}
+
+function findMatchingInputStock(
+  list: StockSnapshotItem[],
+  rawId: unknown,
+  rawQuery: unknown
+): { item: StockSnapshotItem | null; reason?: 'not_found' | 'ambiguous'; label: string } {
+  const queryStr = String(rawQuery ?? '').trim();
+  const idStr = String(rawId ?? '').trim();
+  const label = idStr || queryStr || '(未指定)';
+
+  // 1. 明示IDによる完全一致
+  if (idStr) {
+    const parsedId = parseStockRowId(rawId);
+    const byId = list.find(
+      (item) =>
+        (parsedId !== null && item.rowIndex === parsedId) ||
+        item.id.toUpperCase() === idStr.toUpperCase()
+    );
+    if (byId) return { item: byId, label };
+  }
+
+  // 2. query自体が INPUT_<id> 形式の場合（api-core.ts の linkedId 互換）
+  if (queryStr && /^INPUT_(\d+)$/i.test(queryStr)) {
+    const parsedQueryId = parseStockRowId(queryStr);
+    if (parsedQueryId !== null) {
+      const byQueryId = list.find(
+        (item) =>
+          item.rowIndex === parsedQueryId || item.id.toUpperCase() === queryStr.toUpperCase()
+      );
+      if (byQueryId) return { item: byQueryId, label };
+    }
+  }
+
+  const normQuery = normalizeStockTitle(queryStr);
+  if (!normQuery) {
+    return { item: null, reason: 'not_found', label };
+  }
+
+  // 3. 正規化タイトルの完全一致
+  const exactMatches = list.filter((item) => normalizeStockTitle(item.title) === normQuery);
+  if (exactMatches.length === 1) {
+    return { item: exactMatches[0], label };
+  }
+  if (exactMatches.length > 1) {
+    return { item: null, reason: 'ambiguous', label };
+  }
+
+  // 4. 双方向部分一致（2文字以上、かつちょうど1件のみ採用）
+  if (normQuery.length >= 2) {
+    const partialMatches = list.filter((item) => {
+      const normItem = normalizeStockTitle(item.title);
+      return Boolean(normItem && (normItem.includes(normQuery) || normQuery.includes(normItem)));
+    });
+    if (partialMatches.length === 1) {
+      return { item: partialMatches[0], label };
+    }
+    if (partialMatches.length > 1) {
+      return { item: null, reason: 'ambiguous', label };
+    }
+  }
+
+  return { item: null, reason: 'not_found', label };
+}
+
 export async function applyTaskActions(
   env: Env,
   actions: any[],
   createdProjectUrlMap?: Record<string, string>,
   rawProjectFolders?: string
-): Promise<{ notices: string[]; completedIds: string[] }> {
+): Promise<ActionApplyResult> {
   const notices: string[] = [];
+  const warnings: string[] = [];
   const completedIds: string[] = [];
+  let appliedCount = 0;
+  let skippedCount = 0;
   if (!actions || !Array.isArray(actions) || actions.length === 0) {
-    return { notices, completedIds };
+    return { notices, warnings, completedIds, appliedCount, skippedCount };
   }
 
   const todayStr = formatJstYmd();
@@ -722,7 +823,12 @@ export async function applyTaskActions(
     if (!act || !act.action) continue;
 
     const rawAddTitle = act.title || act.new_title || '';
-    if (act.action === 'add' && String(rawAddTitle).trim()) {
+    if (act.action === 'add') {
+      if (!String(rawAddTitle).trim()) {
+        warnings.push('⚠️ タスク追加をスキップしました（タイトル未指定）');
+        skippedCount++;
+        continue;
+      }
       let addTitle = String(rawAddTitle).trim();
       if (act.category && !/^\[[^\]]+\]/.test(addTitle)) {
         addTitle = applyTaskCategoryPrefix(addTitle, String(act.category));
@@ -745,13 +851,16 @@ export async function applyTaskActions(
       notices.push(
         `📝 タスク追加: ${formattedTitle}${dueDate ? ` (期限: ${dueDate})` : ''}${estMins ? ` (${estMins}分)` : ''}${docUrl ? ' 🔗 資料連携' : ''}`
       );
+      appliedCount++;
     } else if (act.action === 'update') {
       const tasks = await getTasks(env, '未完了');
       const searchTitle = String(act.target_title || (!act.new_title ? act.title : '') || '');
+      let matched = false;
       for (const t of tasks) {
         const matchById = Boolean(act.task_id && t.id === act.task_id);
         const matchByTitle = Boolean(searchTitle && (t.title.includes(searchTitle) || searchTitle.includes(t.title)));
         if (!matchById && !matchByTitle) continue;
+        matched = true;
 
         let updatedTitle = String(t.title || '').trim();
         let resolvedNewTitle = '';
@@ -850,185 +959,317 @@ export async function applyTaskActions(
           notices.push(
             `📝 タスク更新: ${formattedTitle}${updatedDue ? ` (期限: ${updatedDue})` : ''}${minsChangedNote}${urlLinked ? ' 🔗 資料連携' : ''}`
           );
+          appliedCount++;
+        } else {
+          warnings.push(`⚠️ タスク更新の変更点がありませんでした: ${formatTaskTitleWithBadge(t.title)}`);
+          skippedCount++;
         }
         break;
+      }
+      if (!matched) {
+        warnings.push(`⚠️ タスクが見つかりませんでした: ${act.task_id || searchTitle || '(未指定)'}`);
+        skippedCount++;
       }
     } else if (act.action === 'complete') {
       const tasks = await getTasks(env, '未完了');
       const targetTitle = String(act.target_title || act.title || '').trim();
+      let matched = false;
       for (const t of tasks) {
         const matchById = Boolean(act.task_id && t.id === act.task_id);
         const matchByTitle = Boolean(targetTitle && (t.title.includes(targetTitle) || targetTitle.includes(t.title)));
         if (matchById || matchByTitle) {
+          matched = true;
           const completedAtStr = formatJstDateTime();
           await env.DB.prepare("UPDATE tasks SET status = '完了', completed_at = ? WHERE id = ?")
             .bind(completedAtStr, t.id)
             .run();
           completedIds.push(t.id);
           notices.push(`✅ タスク完了: ${formatTaskTitleWithBadge(t.title)}`);
+          appliedCount++;
           break;
         }
+      }
+      if (!matched) {
+        warnings.push(`⚠️ タスクが見つかりませんでした: ${act.task_id || targetTitle || '(未指定)'}`);
+        skippedCount++;
       }
     } else if (act.action === 'delete') {
       const tasks = await getTasks(env);
       const targetTitle = String(act.target_title || act.title || '').trim();
+      let matched = false;
       for (const t of tasks) {
         const matchById = Boolean(act.task_id && t.id === act.task_id);
         const matchByTitle = Boolean(targetTitle && (t.title.includes(targetTitle) || targetTitle.includes(t.title)));
         if (matchById || matchByTitle) {
+          matched = true;
           await env.DB.prepare("UPDATE tasks SET status = '破棄' WHERE id = ?").bind(t.id).run();
           notices.push(`🗑️ タスク破棄: ${formatTaskTitleWithBadge(t.title)}`);
+          appliedCount++;
           break;
         }
+      }
+      if (!matched) {
+        warnings.push(`⚠️ タスクが見つかりませんでした: ${act.task_id || targetTitle || '(未指定)'}`);
+        skippedCount++;
       }
     }
   }
 
-  return { notices, completedIds };
+  return { notices, warnings, completedIds, appliedCount, skippedCount };
 }
 
-export async function applyShoppingActions(env: Env, actions: any[]): Promise<string[]> {
+export async function applyShoppingActions(env: Env, actions: any[]): Promise<ActionApplyResult> {
   const notices: string[] = [];
-  if (!actions || !Array.isArray(actions) || actions.length === 0) return notices;
+  const warnings: string[] = [];
+  const completedIds: string[] = [];
+  let appliedCount = 0;
+  let skippedCount = 0;
+  if (!actions || !Array.isArray(actions) || actions.length === 0) {
+    return { notices, warnings, completedIds, appliedCount, skippedCount };
+  }
 
   const todayStr = formatJstYmd();
 
+  const findShoppingMatch = (items: ShoppingSnapshotItem[], rawItem: string): ShoppingSnapshotItem | null => {
+    const query = String(rawItem || '').trim();
+    if (!query) return null;
+    const exact = items.find((it) => it.item.trim() === query);
+    if (exact) return exact;
+    const partial = items.filter((it) => it.item.includes(query) || query.includes(it.item));
+    if (partial.length >= 1) return partial[0];
+    return null;
+  };
+
   for (const act of actions) {
     if (!act || !act.action) continue;
+    const itemName = String(act.item || '').trim();
 
-    if (act.action === 'add' && act.item) {
+    if (act.action === 'add') {
+      if (!itemName) {
+        warnings.push('⚠️ 買物リスト追加をスキップしました（品名未指定）');
+        skippedCount++;
+        continue;
+      }
       await env.DB.prepare(
         "INSERT INTO shopping (item, category, status, created_at, sheet_row) VALUES (?, ?, '未買', ?, 0)"
       )
-        .bind(String(act.item).trim(), String(act.category || '日用品').trim(), todayStr)
+        .bind(itemName, String(act.category || '日用品').trim(), todayStr)
         .run();
-      notices.push(`🛒 買物リスト追加: ${act.item}`);
-    } else if (act.action === 'complete' && act.item) {
+      notices.push(`🛒 買物リスト追加: ${itemName}`);
+      appliedCount++;
+    } else if (act.action === 'complete') {
       const items = await getShoppingList(env, '未買');
-      for (const it of items) {
-        if (it.item.includes(String(act.item))) {
-          await env.DB.prepare("UPDATE shopping SET status = '購入済' WHERE id = ?").bind(it.rowIndex).run();
-          notices.push(`🛒 買物完了: ${it.item}`);
-          break;
-        }
+      const matched = findShoppingMatch(items, itemName);
+      if (matched) {
+        await env.DB.prepare("UPDATE shopping SET status = '購入済' WHERE id = ?").bind(matched.rowIndex).run();
+        notices.push(`🛒 買物完了: ${matched.item}`);
+        appliedCount++;
+      } else {
+        warnings.push(`⚠️ 買物対象が見つかりませんでした: ${itemName || '(未指定)'}`);
+        skippedCount++;
       }
-    } else if (act.action === 'delete' && act.item) {
+    } else if (act.action === 'delete') {
       const items = await getShoppingList(env, '未買');
-      for (const it of items) {
-        if (it.item.includes(String(act.item))) {
-          await env.DB.prepare("UPDATE shopping SET status = '破棄' WHERE id = ?").bind(it.rowIndex).run();
-          notices.push(`🛒 買物削除: ${it.item}`);
-          break;
-        }
+      const matched = findShoppingMatch(items, itemName);
+      if (matched) {
+        await env.DB.prepare("UPDATE shopping SET status = '破棄' WHERE id = ?").bind(matched.rowIndex).run();
+        notices.push(`🛒 買物削除: ${matched.item}`);
+        appliedCount++;
+      } else {
+        warnings.push(`⚠️ 買物対象が見つかりませんでした: ${itemName || '(未指定)'}`);
+        skippedCount++;
       }
     }
   }
 
-  return notices;
+  return { notices, warnings, completedIds, appliedCount, skippedCount };
 }
 
 export async function applyInputStockActions(
   env: Env,
   actions: any[]
-): Promise<{ notices: string[]; completedIds: string[] }> {
+): Promise<ActionApplyResult> {
   const notices: string[] = [];
+  const warnings: string[] = [];
   const completedIds: string[] = [];
+  let appliedCount = 0;
+  let skippedCount = 0;
   if (!actions || !Array.isArray(actions) || actions.length === 0) {
-    return { notices, completedIds };
+    return { notices, warnings, completedIds, appliedCount, skippedCount };
   }
 
   for (const act of actions) {
     if (!act || !act.action) continue;
 
-    if (act.action === 'add' && act.title) {
-      const type = String(act.type || '映画').trim();
+    if (act.action === 'add') {
+      const addTitle = normalizeStockTitle(act.title || act.new_title || '');
+      if (!addTitle) {
+        warnings.push('⚠️ インプット追加をスキップしました（タイトル未指定）');
+        skippedCount++;
+        continue;
+      }
+      const type = String(act.type || 'その他').trim();
       const estMins = clampEstimatedMins(act.estimated_mins) || getDefaultInputStockEstimatedMins(type);
       await env.DB.prepare(
         "INSERT INTO input_stock (type, title, memo, status, consumed_at, estimated_mins, sheet_row) VALUES (?, ?, ?, '未', '', ?, 0)"
       )
-        .bind(type, String(act.title).trim(), String(act.memo || '').trim(), estMins)
+        .bind(type, addTitle, String(act.memo || '').trim(), estMins)
         .run();
-      notices.push(`🎬 インプット追加: ${act.title}${estMins ? ` (${estMins}分)` : ''}`);
-    } else if (act.action === 'update' && (act.title || act.target_title)) {
-      const target = String(act.target_title || act.title || '').trim();
+      notices.push(`🎬 インプット追加: ${addTitle}${estMins ? ` (${estMins}分)` : ''}`);
+      appliedCount++;
+    } else if (act.action === 'update') {
       const list = await getInputStockList(env, '未');
-      for (const item of list) {
-        if (item.title === target || item.title.includes(target) || target.includes(item.title)) {
-          let nextMins = item.estimatedMins;
-          let nextMemo = item.memo;
-          let changed = false;
+      const rawQuery = act.target_title || (!act.new_title ? act.title : '') || '';
+      const match = findMatchingInputStock(list, act.id, rawQuery);
+      if (!match.item) {
+        warnings.push(
+          match.reason === 'ambiguous'
+            ? `⚠️ インプット候補が複数あり特定できませんでした: ${match.label}`
+            : `⚠️ インプット対象が見つかりませんでした: ${match.label}`
+        );
+        skippedCount++;
+        continue;
+      }
 
-          if (act.estimated_mins !== undefined) {
-            const parsed = clampEstimatedMins(act.estimated_mins);
-            if (parsed) {
-              nextMins = parsed;
-              changed = true;
-            }
-          }
-          if (act.memo !== undefined) {
-            nextMemo = String(act.memo || '').trim();
-            changed = true;
-          }
-          if (changed) {
-            await env.DB.prepare('UPDATE input_stock SET memo = ?, estimated_mins = ? WHERE id = ?')
-              .bind(nextMemo, nextMins, item.rowIndex)
-              .run();
-            notices.push(
-              `🎬 インプット更新: ${item.title}${act.estimated_mins ? ` (${clampEstimatedMins(act.estimated_mins)}分)` : ''}`
-            );
-          }
-          break;
+      const item = match.item;
+      let nextType = item.type;
+      let nextTitle = item.title;
+      let nextMins = item.estimatedMins;
+      let nextMemo = item.memo;
+      let minsChanged = false;
+      let changed = false;
+
+      if (act.new_title !== undefined && String(act.new_title || '').trim() !== '') {
+        const candNewTitle = normalizeStockTitle(act.new_title);
+        if (candNewTitle && candNewTitle !== item.title) {
+          nextTitle = candNewTitle;
+          changed = true;
+        }
+      } else if (Boolean(act.id || act.target_title) && act.title !== undefined && String(act.title || '').trim() !== '') {
+        const rawCand = String(act.title).trim();
+        const isCopiedDisplayString = /\|\s*memo:|\(\d+分\)$/.test(rawCand);
+        const candTitle = normalizeStockTitle(rawCand);
+        if (!isCopiedDisplayString && candTitle && candTitle !== item.title) {
+          nextTitle = candTitle;
+          changed = true;
         }
       }
-    } else if (act.action === 'complete' && act.title) {
+
+      if (act.type !== undefined && String(act.type || '').trim() !== '') {
+        const candType = String(act.type).trim();
+        if (candType !== item.type) {
+          nextType = candType;
+          changed = true;
+        }
+      }
+
+      if (act.estimated_mins !== undefined) {
+        const parsed = clampEstimatedMins(act.estimated_mins);
+        if (parsed && parsed !== item.estimatedMins) {
+          nextMins = parsed;
+          minsChanged = true;
+          changed = true;
+        }
+      }
+
+      if (act.memo !== undefined) {
+        const candMemo = String(act.memo || '').trim();
+        if (candMemo !== item.memo) {
+          nextMemo = candMemo;
+          changed = true;
+        }
+      }
+
+      if (changed) {
+        await env.DB.prepare('UPDATE input_stock SET type = ?, title = ?, memo = ?, estimated_mins = ? WHERE id = ?')
+          .bind(nextType, nextTitle, nextMemo, nextMins, item.rowIndex)
+          .run();
+        notices.push(`🎬 インプット更新: ${nextTitle}${minsChanged ? ` (${nextMins}分)` : ''}`);
+        appliedCount++;
+      } else {
+        warnings.push(`⚠️ インプット更新の変更点がありませんでした: ${item.title}`);
+        skippedCount++;
+      }
+    } else if (act.action === 'complete') {
       const list = await getInputStockList(env, '未');
-      for (const item of list) {
-        if (item.title.includes(String(act.title))) {
-          const consumedAtStr = formatJstDateTime();
-          await env.DB.prepare("UPDATE input_stock SET status = '完', consumed_at = ? WHERE id = ?")
-            .bind(consumedAtStr, item.rowIndex)
-            .run();
-          completedIds.push(item.id);
-          notices.push(`🎬 インプット完了: ${item.title}`);
-          break;
-        }
+      const match = findMatchingInputStock(list, act.id, act.target_title || act.title);
+      if (!match.item) {
+        warnings.push(
+          match.reason === 'ambiguous'
+            ? `⚠️ インプット候補が複数あり特定できませんでした: ${match.label}`
+            : `⚠️ インプット対象が見つかりませんでした: ${match.label}`
+        );
+        skippedCount++;
+        continue;
       }
-    } else if (act.action === 'delete' && act.title) {
+      const item = match.item;
+      const consumedAtStr = formatJstDateTime();
+      await env.DB.prepare("UPDATE input_stock SET status = '完', consumed_at = ? WHERE id = ?")
+        .bind(consumedAtStr, item.rowIndex)
+        .run();
+      completedIds.push(item.id);
+      notices.push(`🎬 インプット完了: ${item.title}`);
+      appliedCount++;
+    } else if (act.action === 'delete') {
       const list = await getInputStockList(env, '未');
-      for (const item of list) {
-        if (item.title.includes(String(act.title))) {
-          await env.DB.prepare("UPDATE input_stock SET status = '破棄' WHERE id = ?").bind(item.rowIndex).run();
-          notices.push(`🎬 インプット削除: ${item.title}`);
-          break;
-        }
+      const match = findMatchingInputStock(list, act.id, act.target_title || act.title);
+      if (!match.item) {
+        warnings.push(
+          match.reason === 'ambiguous'
+            ? `⚠️ インプット候補が複数あり特定できませんでした: ${match.label}`
+            : `⚠️ インプット対象が見つかりませんでした: ${match.label}`
+        );
+        skippedCount++;
+        continue;
       }
+      const item = match.item;
+      await env.DB.prepare("UPDATE input_stock SET status = '破棄' WHERE id = ?").bind(item.rowIndex).run();
+      notices.push(`🎬 インプット削除: ${item.title}`);
+      appliedCount++;
     }
   }
 
-  return { notices, completedIds };
+  return { notices, warnings, completedIds, appliedCount, skippedCount };
 }
 
-export async function applyRoutineActions(env: Env, actions: any[]): Promise<string[]> {
+export async function applyRoutineActions(env: Env, actions: any[]): Promise<ActionApplyResult> {
   const notices: string[] = [];
-  if (!actions || !Array.isArray(actions) || actions.length === 0) return notices;
+  const warnings: string[] = [];
+  const completedIds: string[] = [];
+  let appliedCount = 0;
+  let skippedCount = 0;
+  if (!actions || !Array.isArray(actions) || actions.length === 0) {
+    return { notices, warnings, completedIds, appliedCount, skippedCount };
+  }
 
   const todayStr = formatJstYmd();
   const stripPrefix = (s: string) => String(s || '').replace(/^\[[^\]]+\]\s*/, '').trim();
 
   for (const act of actions) {
     if (!act) continue;
-    if (act.action === 'add' && act.title) {
+    if (act.action === 'add') {
+      const title = String(act.title || '').trim();
+      if (!title) {
+        warnings.push('⚠️ ルーティン追加をスキップしました（ルール名未指定）');
+        skippedCount++;
+        continue;
+      }
       const type = String(act.type || 'day_of_week');
       const value = String(act.value || 'MON');
       await env.DB.prepare(
         "INSERT INTO routines (title, type, value, last_generated_at, memo, status, completed_at, estimated_mins, sheet_row) VALUES (?, ?, ?, '', ?, '有効', '', 30, 0)"
       )
-        .bind(String(act.title).trim(), type, value, String(act.memo || '').trim())
+        .bind(title, type, value, String(act.memo || '').trim())
         .run();
-      notices.push(`🔄 ルーティン追加: ${act.title} (${value})`);
+      notices.push(`🔄 ルーティン追加: ${title} (${value})`);
+      appliedCount++;
     } else if (act.action === 'complete') {
       const targetName = String(act.title || act.ruleName || '').trim();
-      if (!targetName) continue;
+      if (!targetName) {
+        warnings.push('⚠️ ルーティン対象が見つかりませんでした: (未指定)');
+        skippedCount++;
+        continue;
+      }
       const targetBody = stripPrefix(targetName);
       const activeRoutines = await getRoutines(env, '有効');
       let matched = activeRoutines.find((r) => r.ruleName === targetName || stripPrefix(r.ruleName) === targetBody);
@@ -1042,11 +1283,15 @@ export async function applyRoutineActions(env: Env, actions: any[]): Promise<str
           .bind(todayStr, matched.id)
           .run();
         notices.push(`🔄 ルーティン完了: ${matched.ruleName}`);
+        appliedCount++;
+      } else {
+        warnings.push(`⚠️ ルーティン対象が見つかりませんでした: ${targetName}`);
+        skippedCount++;
       }
     }
   }
 
-  return notices;
+  return { notices, warnings, completedIds, appliedCount, skippedCount };
 }
 
 function normalizeCycleStampKey(rawKey: string): string {
